@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
@@ -64,11 +64,24 @@ class FraudScorer:
             return f"offline_demo-{int(meta_path.stat().st_mtime)}"
         return "unloaded"
 
-    def _build_feature_row(self, raw_txn: Dict[str, Any]) -> pd.DataFrame:
-        """Run the same FeatureEngineer used in training on a single-row
-        DataFrame built from the raw transaction payload."""
-        df = pd.DataFrame([raw_txn])
+    def _build_feature_row(self, raw_txn: Dict[str, Any], history: Optional[List[Dict[str, Any]]] = None) -> pd.DataFrame:
+        """Run the same FeatureEngineer used in training on the raw transaction.
+
+        Without `history` the frame is this one row, so per-user/device/IP aggregates only see
+        itself. With `history` (earlier orders from the same merchant: the ones sharing this
+        order's user, device, IP, phone or address, plus a sample of recent orders for the
+        population-level features), the frame is history + this order, and only this order's
+        row is returned. History rows must be earlier than this order (point-in-time).
+        """
+        rows = list(history or [])
+        target = dict(raw_txn)
+        target["__target__"] = 1
+        df = pd.DataFrame(rows + [target])
+        if "__target__" not in df:
+            df["__target__"] = 0
+        df["__target__"] = df["__target__"].fillna(0)
         df_feat = self.feature_engineer.engineer_features(df)
+        df_feat = df_feat[df_feat["__target__"] == 1].head(1)
 
         num = df_feat.reindex(columns=self.numeric_cols, fill_value=0.0)
         num = num.apply(pd.to_numeric, errors="coerce").fillna(0.0)
@@ -79,8 +92,8 @@ class FraudScorer:
         )
         return pd.concat([num, cat_encoded], axis=1)
 
-    def score(self, raw_txn: Dict[str, Any]) -> Dict[str, Any]:
-        X = self._build_feature_row(raw_txn)
+    def score(self, raw_txn: Dict[str, Any], history: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        X = self._build_feature_row(raw_txn, history)
 
         xgb_proba = float(self.xgb_model.predict_proba(X)[:, 1][0])
         iso_raw = float(-self.iso_model.score_samples(X)[0])

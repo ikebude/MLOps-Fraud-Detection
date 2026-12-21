@@ -91,7 +91,7 @@ stats: ## Get inference statistics
 VENV ?= .venv
 PY   := $(VENV)/bin/python
 # Keep in sync with the pytest flags in .github/workflows/ci.yml.
-COV_FLAGS := --cov=src.utils.feature_engineering --cov=src.inference.scoring --cov=src.inference.score_api \
+COV_FLAGS := --cov=src.utils.feature_engineering --cov=src.inference.scoring --cov=src.inference.score_api --cov=src.saas \
              --cov-report=term-missing --cov-fail-under=70
 
 $(PY):
