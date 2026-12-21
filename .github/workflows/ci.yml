@@ -37,6 +37,23 @@ jobs:
           # is exercised by the full docker-compose stack, not by this fast CI
           # job — see README "How to run".
 
+  browser:
+    # Drives the merchant web app in Chromium: sign up, keys, scoring, review, outcomes.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Install dependencies and Chromium
+        run: |
+          pip install -r requirements-demo.txt pytest -c constraints-demo.txt
+          pip install playwright==1.66.1
+          python -m playwright install --with-deps chromium
+      - name: Browser test of the web app
+        run: python -m pytest -q tests/e2e
+
   serving-with-history:
     # Scores the same test-period orders twice, alone and with the merchant's earlier orders,
     # and reports both. Informational: it fails only if the script itself breaks.

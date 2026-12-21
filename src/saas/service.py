@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -28,6 +30,7 @@ from src.saas import ratelimit
 from src.saas.accounts import API_KEY_PREFIX, MAX_NAME_LEN, MAX_PASSWORD_LEN, ROLES, AccountError, User
 from src.saas.bodylimit import BodySizeLimit
 from src.saas.orders import Order, to_payload
+from src.saas.reasons import with_labels
 from src.saas.workspaces import get_control_plane, get_scorer, get_store, hash_key
 
 app = FastAPI(
@@ -42,6 +45,13 @@ _bearer = HTTPBearer(auto_error=False)
 
 DEFAULT_THRESHOLDS = {"review": 300, "block": 700}
 
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+APP_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+
 
 @app.middleware("http")
 async def _security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -51,9 +61,20 @@ async def _security_headers(request: Request, call_next):  # type: ignore[no-unt
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    if request.url.path.startswith("/app"):
+        response.headers["Content-Security-Policy"] = APP_CSP
     if request.url.path.startswith("/v1/"):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
+
+
+@app.get("/", include_in_schema=False)
+def _root() -> RedirectResponse:
+    return RedirectResponse(url="/app/", status_code=307)
+
+
+if WEB_DIR.is_dir():
+    app.mount("/app", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
 
 @app.exception_handler(AccountError)
@@ -176,6 +197,7 @@ def _score(workspace_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=503, detail="The scoring model isn't available on this server.") from exc
     result = scorer.score(payload, history=history)
     result["decision"] = _decide(result["score"], thresholds_for(workspace_id))
+    result["reasons"] = with_labels(result.get("reasons") or [])
     store.add(payload, result, history_used=len(history))
     result["history_used"] = bool(history)
     result["history_orders"] = len(history)
