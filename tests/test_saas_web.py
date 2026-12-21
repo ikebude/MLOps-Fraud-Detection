@@ -75,6 +75,6 @@ def test_label_falls_back_for_a_new_feature() -> None:
 
 def test_every_page_the_router_calls_is_defined() -> None:
     js = (WEB / "app.js").read_text()
-    called = set(re.findall(r"\b(\w+Page)\(", js))
+    called = set(re.findall(r"\b(\w+Page)\(", js)) - {"publicPage"}  # publicPage holds one of them
     defined = set(re.findall(r"function (\w+Page)\(", js))
     assert called and called <= defined, called - defined
