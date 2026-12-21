@@ -28,6 +28,6 @@ the path for paying merchants: one container, no Kafka or Airflow needed.
 
 ## Open points for the owner
 
-- Settle that Moniguard can be sold alongside 3Consulting's FraudGuard.
-- Rotate the Oracle credentials on the `Oracle-Development` branch, then delete that branch.
+- Confirm your employment terms leave you free to sell your own fraud-checking product.
+- Rotate the Oracle credentials on the `Oracle-Development` branch, then delete that branch and `Main-IIIIIIIIII` (both still hold old code from before this repo was cleaned).
 - Choose the host, domain, email provider and Paystack account when going live.
