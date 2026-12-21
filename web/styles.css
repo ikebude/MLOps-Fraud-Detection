@@ -164,3 +164,18 @@ pre { background: var(--surface-2); padding: 10px 12px; border-radius: 6px; over
 .l-50 { left: 50%; } .l-55 { left: 55%; } .l-60 { left: 60%; } .l-65 { left: 65%; } .l-70 { left: 70%; }
 .l-75 { left: 75%; } .l-80 { left: 80%; } .l-85 { left: 85%; } .l-90 { left: 90%; } .l-95 { left: 95%; }
 .l-100 { left: 100%; }
+
+/* Plans and billing */
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 900px) { .grid-3 { grid-template-columns: 1fr; } }
+.grid-3 > .card + .card { margin-top: 0; }
+.meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 6px 0 4px; }
+.meter-fill { height: 100%; background: var(--ink); }
+.meter-fill.full { background: var(--bad); }
+.plan.current { border-color: var(--ink); }
+.plan .price { font-size: 24px; font-weight: 600; margin: 4px 0 8px; }
+.plan ul { margin: 0 0 12px; padding-left: 18px; font-size: 14px; }
+input.days { width: 80px; }
+td select { width: auto; }
+input.check { width: auto; }
+label.inline { margin: 0; font-weight: 500; color: var(--text); }

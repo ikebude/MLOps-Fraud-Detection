@@ -3,8 +3,8 @@
 Ported from the BI Operations Agent, where it was built and tested first.
 
 Everything here lives in one SQLite file (``control.db``), kept apart from every
-workspace's business data. Each workspace gets its own data file, so one customer's
-questions can never read another customer's tables.
+workspace's orders. Each workspace gets its own data file, so one merchant's
+orders can never be read by another merchant.
 
 Security choices:
 - Passwords are hashed with scrypt from the standard library (no extra dependency).
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 CREATE TABLE IF NOT EXISTS usage (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     month TEXT NOT NULL,
-    questions INTEGER NOT NULL DEFAULT 0,
+    orders_scored INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (workspace_id, month)
 );
 CREATE TABLE IF NOT EXISTS payments (

@@ -31,6 +31,7 @@ def _free_port() -> int:
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory):
     tmp = tmp_path_factory.mktemp("e2e")
+    os.environ["E2E_TMP"] = str(tmp)
     port = _free_port()
     env = {
         **os.environ,
@@ -120,13 +121,57 @@ def test_merchant_flow(server: str) -> None:
         page.get_by_role("heading", name="How well it's catching fraud").wait_for()
         assert page.locator(".kpi", has_text="Orders checked").locator(".v").inner_text() == "4"
 
+        page.get_by_role("link", name="Plan and billing").click()
+        page.get_by_role("progressbar", name="Orders scored").wait_for()
+        page.get_by_role("link", name="ada@example.com").click()
+        page.get_by_role("heading", name="Your account").wait_for()
+
         page.get_by_role("link", name="Activity").click()
         page.get_by_text("Approved an order").wait_for()
         page.get_by_role("link", name="Admin").click()
         page.get_by_role("heading", name="Businesses").wait_for()
+        page.get_by_role("heading", name="Emails").wait_for()
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_role("link", name="Orders").click()
         page.get_by_role("heading", name="Orders").wait_for()
+        browser.close()
+    assert errors == []
+
+
+def test_forgot_password_link_from_email(server: str) -> None:
+    import re
+    import sqlite3
+
+    base = server
+    _post(base, "/v1/auth/signup", {"email": "bola@example.com", "password": PASSWORD, "workspace_name": "Bola"}, {})
+    errors: list[str] = []
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(base + "/app/#/signin")
+        page.get_by_role("link", name="Forgot your password?").click()
+        page.get_by_role("heading", name="Reset your password").wait_for()
+        page.get_by_label("Email").fill("bola@example.com")
+        page.get_by_role("button", name="Send reset link").click()
+        page.get_by_text("a link to reset the password is on its way").wait_for()
+
+        with sqlite3.connect(Path(os.environ["E2E_TMP"]) / "control.db") as conn:
+            body = conn.execute("SELECT body FROM outbox WHERE to_email = ? AND subject LIKE 'Reset%' ORDER BY id DESC",
+                                ("bola@example.com",)).fetchone()[0]
+        token = re.search(r"#reset=([A-Za-z0-9_\-]+)", body).group(1)
+        page.goto(base + f"/app/#reset={token}")
+        page.wait_for_url("**#/reset")
+        assert token not in page.url
+        page.get_by_label("New password").fill("a brand new passphrase")
+        page.get_by_role("button", name="Save new password").click()
+        page.get_by_text("Your password is changed").wait_for()
+
+        page.goto(base + "/app/#/signin")
+        page.get_by_label("Email").fill("bola@example.com")
+        page.get_by_label("Password").fill("a brand new passphrase")
+        page.get_by_role("button", name="Sign in").click()
+        page.get_by_role("heading", name="Get started").wait_for()
         browser.close()
     assert errors == []
