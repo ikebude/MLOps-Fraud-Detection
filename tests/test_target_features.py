@@ -19,8 +19,16 @@ from offline_train_demo import generate_historical_dataset  # noqa: E402
 
 @pytest.fixture(scope="module")
 def orders() -> list:
+    from src.saas.orders import to_utc_iso
+
     df = generate_historical_dataset(1500, 20, seed=11)
-    return [_payload(r) for r in df.to_dict("records")]
+    out = []
+    for r in df.to_dict("records"):
+        p = _payload(r)
+        if p.get("registration_date"):
+            p["registration_date"] = to_utc_iso(str(p["registration_date"]))  # as the service stores it
+        out.append(p)
+    return out
 
 
 def _cases(orders: list, n: int = 60):
