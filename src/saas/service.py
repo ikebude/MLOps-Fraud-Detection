@@ -281,7 +281,7 @@ def stats(days: int = Query(30, ge=1, le=365), merchant: Merchant = Depends(requ
 
 
 class Thresholds(BaseModel):
-    review: int = Field(..., ge=1, le=1000)
+    review: int = Field(..., ge=0, le=1000)
     block: int = Field(..., ge=1, le=1001)
 
 

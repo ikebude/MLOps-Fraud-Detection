@@ -132,8 +132,8 @@ def test_orders_reject_unknown_fields_and_bad_values(client: TestClient) -> None
 def test_review_queue_and_reviews_need_a_person(client: TestClient) -> None:
     token, ws = _signup(client, "ada@b.co")
     key = _key(client, token, ws)
-    # Thresholds of 1 and 1001 send every order to review.
-    assert client.put(f"/v1/workspaces/{ws}/settings", json={"review": 1, "block": 1001}, headers=_h(token)).status_code == 200
+    # Thresholds of 0 and 1001 send every order to review (a merchant may choose to check everything).
+    assert client.put(f"/v1/workspaces/{ws}/settings", json={"review": 0, "block": 1001}, headers=_h(token)).status_code == 200
     scored = client.post("/v1/orders/score", json=_order(1), headers={"X-API-Key": key}).json()
     assert scored["decision"] == "review"
     queue = client.get("/v1/review-queue", headers=_h(token, ws)).json()["orders"]
@@ -151,7 +151,7 @@ def test_review_queue_and_reviews_need_a_person(client: TestClient) -> None:
 def test_outcomes_feed_the_stats(client: TestClient) -> None:
     token, ws = _signup(client, "ada@b.co")
     key = _key(client, token, ws)
-    client.put(f"/v1/workspaces/{ws}/settings", json={"review": 1, "block": 1001}, headers=_h(token))
+    client.put(f"/v1/workspaces/{ws}/settings", json={"review": 0, "block": 1001}, headers=_h(token))
     client.post("/v1/orders/score", json=_order(1), headers={"X-API-Key": key})
     client.put(f"/v1/workspaces/{ws}/settings", json={"review": 1000, "block": 1001}, headers=_h(token))
     client.post("/v1/orders/score", json=_order(2), headers={"X-API-Key": key})
