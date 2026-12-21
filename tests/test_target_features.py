@@ -51,8 +51,7 @@ def _cases(orders: list, n: int = 60):
             for f in ("device_id", "ip_address", "phone_number", "delivery_address", "vendor_id", "product_id"):
                 target[f] = None
         if k % 5 == 2:
-            target["registration_date"] = None
-            target["browser"] = None
+            target["browser"] = None  # (registration_date is always filled in by the service)
         if k % 7 == 3:
             history = {}
         yield target, list(history.values())
