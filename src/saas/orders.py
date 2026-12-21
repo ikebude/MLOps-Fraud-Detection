@@ -21,7 +21,7 @@ PAYMENT_STATUSES = {"success", "failed", "pending"}
 REFUND_STATUSES = {"none", "requested", "approved", "completed", "denied"}
 DEVICE_TYPES = {"Mobile", "Desktop", "Tablet"}
 
-_ID = Field(..., min_length=1, max_length=100)
+_ID = Field(..., min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")  # no control characters
 _TEXT = Field(default=None, max_length=200)
 
 

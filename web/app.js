@@ -618,6 +618,7 @@ const ACTIONS = {
 };
 
 async function activityPage() {
+  if (!isOwner()) return [pageHead("Activity"), notice("warn", "Only an owner can see the activity log.")];
   const [audit, members] = await Promise.all([
     api("GET", `/v1/workspaces/${ws()}/audit`),
     api("GET", `/v1/workspaces/${ws()}/members`),

@@ -279,8 +279,9 @@ class ControlPlane:
         self._provision = provision_workspace
         self.throttle = LoginThrottle()
         with self._conn() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
-            # Added in stage 7; older control.db files get the column on first start.
+            # Columns added after the first release; older control.db files get the column on first start.
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
             if "email_verified" not in columns:
                 conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
@@ -292,6 +293,7 @@ class ControlPlane:
         conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
             conn.commit()
