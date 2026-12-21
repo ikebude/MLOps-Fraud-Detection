@@ -42,7 +42,6 @@ Thumbs.db
 *.md
 
 # Lock files (not needed in container)
-uv.lock
 package-lock.json
 
 # Node modules (if any)

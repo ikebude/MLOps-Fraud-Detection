@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      # The reported metrics are reproduced with these exact versions (constraints-demo.txt).
+      # Bump them in their own pull request and retrain, so the numbers stay honest.
+      - dependency-name: "xgboost"
+      - dependency-name: "xgboost-cpu"
+      - dependency-name: "scikit-learn"
