@@ -71,3 +71,7 @@ plugins/__pycache__
 
 
 
+
+# The merchant service image (root Dockerfile) needs its trained model and web app.
+!moniguard/models/offline_demo/
+!moniguard/models/offline_demo/*

@@ -1,0 +1,13 @@
+# Caddy gets and renews the HTTPS certificate for your domain by itself.
+{$MONIGUARD_DOMAIN} {
+	encode zstd gzip
+	# Orders are small; refuse anything bigger before it reaches the app.
+	request_body {
+		max_size 300KB
+	}
+	reverse_proxy app:8000
+	log {
+		output stdout
+		format console
+	}
+}
