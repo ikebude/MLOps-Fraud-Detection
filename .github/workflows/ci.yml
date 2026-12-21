@@ -29,7 +29,7 @@ jobs:
         run: |
           # keep in sync with Makefile COV_FLAGS
           python3 -m pytest tests/ -v \
-            --cov=src.utils.feature_engineering --cov=src.inference.scoring --cov=src.inference.score_api --cov=src.saas \
+            --cov=src.utils.feature_engineering --cov=src.inference.scoring --cov=src.inference.score_api --cov=src.saas --cov=src.utils.target_features \
             --cov-report=term-missing --cov-fail-under=70
           # Coverage is scoped to the modules this test suite actually targets
           # (feature engineering + the v2 scoring/API path). The rest of src/

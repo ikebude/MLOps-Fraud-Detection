@@ -26,6 +26,7 @@ import sys  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT))
 from src.utils.feature_engineering import FeatureEngineer  # noqa: E402
+from src.utils.target_features import target_features  # noqa: E402
 
 
 class FraudScorer:
@@ -64,24 +65,34 @@ class FraudScorer:
             return f"offline_demo-{int(meta_path.stat().st_mtime)}"
         return "unloaded"
 
-    def _build_feature_row(self, raw_txn: Dict[str, Any], history: Optional[List[Dict[str, Any]]] = None) -> pd.DataFrame:
-        """Run the same FeatureEngineer used in training on the raw transaction.
+    def _build_feature_row(
+        self, raw_txn: Dict[str, Any], history: Optional[List[Dict[str, Any]]] = None, fast: bool = True
+    ) -> pd.DataFrame:
+        """The model inputs for one raw transaction, the same as training computes them.
 
         Without `history` the frame is this one row, so per-user/device/IP aggregates only see
         itself. With `history` (earlier orders from the same merchant: the ones sharing this
         order's user, device, IP, phone or address, plus a sample of recent orders for the
-        population-level features), the frame is history + this order, and only this order's
-        row is returned. History rows must be earlier than this order (point-in-time).
+        population-level features), the frame is history + this order. History rows must be
+        earlier than this order (point-in-time).
+
+        `fast` computes this order's features straight from the frame (src/utils/target_features.py);
+        otherwise the training FeatureEngineer runs over the whole frame and this order's row is
+        kept. tests/test_target_features.py checks that both give the same model inputs.
         """
         rows = list(history or [])
-        target = dict(raw_txn)
-        target["__target__"] = 1
-        df = pd.DataFrame(rows + [target])
-        if "__target__" not in df:
-            df["__target__"] = 0
-        df["__target__"] = df["__target__"].fillna(0)
-        df_feat = self.feature_engineer.engineer_features(df)
-        df_feat = df_feat[df_feat["__target__"] == 1].head(1)
+        if fast:
+            df = pd.DataFrame(rows + [dict(raw_txn)])
+            df_feat = pd.DataFrame([target_features(df, len(df) - 1)])
+        else:
+            target = dict(raw_txn)
+            target["__target__"] = 1
+            df = pd.DataFrame(rows + [target])
+            if "__target__" not in df:
+                df["__target__"] = 0
+            df["__target__"] = df["__target__"].fillna(0)
+            df_feat = self.feature_engineer.engineer_features(df)
+            df_feat = df_feat[df_feat["__target__"] == 1].head(1)
 
         num = df_feat.reindex(columns=self.numeric_cols, fill_value=0.0)
         num = num.apply(pd.to_numeric, errors="coerce").fillna(0.0)
