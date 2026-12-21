@@ -70,7 +70,7 @@ jobs:
           python scripts/load_check.py --orders 400 --clients 4 --p95-budget-ms 1500
           python -c "import json;r=json.load(open('reports/load_check.json'));print(f\"::notice::{r['orders_sent']} orders, {r['clients']} clients, {r['history_orders']} earlier orders: p50 {r['p50_ms']} ms, p95 {r['p95_ms']} ms, {r['orders_per_second']} orders a second, {r['errors']} errors\")"
       - name: Where the time goes
-        run: python scripts/profile_scoring.py | head -80
+        run: python scripts/profile_scoring.py
 
   serving-with-history:
     # Scores the same test-period orders twice, alone and with the merchant's earlier orders,
