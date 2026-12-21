@@ -26,11 +26,9 @@ def _two_merchants(client: TestClient):  # noqa: F811
 def test_one_merchant_cannot_reach_another_merchants_orders(client: TestClient) -> None:  # noqa: F811
     (a_token, a_ws, _), (b_token, b_ws, b_key) = _two_merchants(client)
     # B's key only ever sees B's workspace, whatever header is added.
-    for path in ("/v1/orders/T00001", "/v1/orders/T00001/outcome"):
-        method = client.get if path.endswith("T00001") else client.post
-        kwargs = {} if method is client.get else {"json": {"outcome": "fraud"}}
-        r = method(path, headers={"X-API-Key": b_key, "X-Workspace-Id": a_ws}, **kwargs)
-        assert r.status_code == 404, (path, r.status_code)
+    cross = {"X-API-Key": b_key, "X-Workspace-Id": a_ws}
+    assert client.get("/v1/orders/T00001", headers=cross).status_code == 404
+    assert client.post("/v1/orders/T00001/outcome", json={"outcome": "fraud"}, headers=cross).status_code == 404
     assert client.get("/v1/orders", headers={"X-API-Key": b_key}).json()["orders"] == []
     # B signed in, naming A's workspace: told it doesn't exist, the same as a made-up id.
     for ws in (a_ws, "ws_0000000000000000", "../../control"):
