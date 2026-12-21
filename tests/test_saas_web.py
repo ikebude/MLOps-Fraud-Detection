@@ -71,3 +71,10 @@ def test_label_falls_back_for_a_new_feature() -> None:
     assert label("brand_new_signal") == "Brand new signal"
     for name, text in LABELS.items():
         assert text and text[0].isupper() and "_" not in text, name
+
+
+def test_every_page_the_router_calls_is_defined() -> None:
+    js = (WEB / "app.js").read_text()
+    called = set(re.findall(r"\b(\w+Page)\(", js))
+    defined = set(re.findall(r"function (\w+Page)\(", js))
+    assert called and called <= defined, called - defined

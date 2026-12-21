@@ -792,6 +792,114 @@ async function adminPage() {
   ];
 }
 
+// ---- your account, plan and billing ---------------------------------------------------------
+
+async function accountPage() {
+  const current = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const next = h("input", { type: "password", autocomplete: "new-password", minlength: 10, required: true });
+  const pwForm = simpleForm([field("Current password", current), field("New password", next, "At least 10 characters.")],
+    "Change password", async (msg) => {
+      const res = await api("POST", "/v1/me/password", { json: { current_password: current.value, new_password: next.value } });
+      current.value = ""; next.value = "";
+      msg.append(notice("ok", res.detail));
+    });
+  const resend = h("button", {}, "Send confirmation link");
+  resend.addEventListener("click", busy(resend, async () => {
+    try { toast((await api("POST", "/v1/auth/verify-email")).detail); } catch (err) { toast(errorText(err)); }
+  }));
+  return [
+    pageHead("Your account"),
+    h("div", { class: "card" }, h("h2", {}, "Email"), h("p", {}, state.me.email),
+      state.me.email_verified ? h("span", { class: "badge ok" }, "Confirmed")
+        : h("div", {}, h("p", { class: "muted small" }, "Not confirmed yet. You need a confirmed email to pay for a plan, and to trust password reset links."), resend)),
+    reminderCard(),
+    h("div", { class: "card" }, h("h2", {}, "Password"), pwForm),
+  ];
+}
+
+function reminderCard() {
+  const box = h("input", { type: "checkbox", id: "reminders", class: "check", checked: state.me.review_reminders !== false });
+  box.addEventListener("change", async () => {
+    try {
+      await api("PUT", "/v1/me/preferences", { json: { review_reminders: box.checked } });
+      state.me.review_reminders = box.checked;
+      toast(box.checked ? "You'll get a daily email when orders are waiting." : "Review reminders are off.");
+    } catch (err) { box.checked = !box.checked; toast(errorText(err)); }
+  });
+  return h("div", { class: "card" }, h("h2", {}, "Emails"),
+    h("div", { class: "row" }, box, h("label", { for: "reminders", class: "inline" }, "Email me once a day when orders are waiting for review")));
+}
+
+const naira = (n) => (n ? ngn(n) : "Free");
+
+function meter(label, used, limit) {
+  const share = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return h("div", { class: "mt-12" },
+    h("div", { class: "row" }, h("div", { class: "grow small" }, label), h("div", { class: "small muted" }, `${fmt(used)} of ${fmt(limit)}`)),
+    h("div", { class: "meter", role: "progressbar", "aria-label": label, "aria-valuenow": used, "aria-valuemax": limit },
+      h("div", { class: `meter-fill w-${step5(share)}${share >= 100 ? " full" : ""}` })));
+}
+
+async function checkout(plan) {
+  const res = await api("POST", `/v1/workspaces/${ws()}/billing/checkout`, { json: { plan } });
+  const url = new URL(res.authorization_url);
+  // The server only returns Paystack addresses; check again before leaving the app.
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".paystack.com")) throw new ApiError(502, "Unexpected payment page.");
+  location.assign(url.href);
+}
+
+async function billingPage(query) {
+  const owner = isOwner();
+  const params = new URLSearchParams(query || "");
+  const ref = owner ? (params.get("reference") || params.get("trxref")) : null;
+  const parts = [];
+  let b = null;
+  if (ref) {
+    // Back from Paystack: ask it directly, in case its webhook hasn't arrived yet.
+    history.replaceState(null, "", `${location.pathname}#/billing`);
+    try {
+      b = await api("POST", `/v1/workspaces/${ws()}/billing/verify`, { json: { reference: ref } });
+      parts.push(notice("ok", `Thanks. ${currentWorkspace().name} is on the ${b.plan.name} plan.`));
+    } catch (err) {
+      parts.push(notice("warn", `${errorText(err)} If you paid, the plan updates as soon as Paystack confirms it.`));
+    }
+  }
+  b = b || await api("GET", `/v1/workspaces/${ws()}/billing`);
+  const plan = b.plan;
+  const ends = b.current_period_end && plan.code !== "free" ? `Paid until ${when(b.current_period_end)}.` : "";
+  parts.unshift(pageHead("Plan and billing", `${currentWorkspace().name} is on the ${plan.name} plan.`));
+  if (b.lapsed) parts.push(notice("warn", "The paid plan ended, so this business is back on Free. Pay again to restore it."));
+  parts.push(h("div", { class: "card" }, h("h2", {}, `This month (${b.usage.month})`),
+    meter("Orders scored", b.usage.orders, plan.orders_per_month),
+    meter("People, invitations included", b.usage.members, plan.members),
+    h("p", { class: "small muted mt-12" }, ends, b.enforced ? "" : " Limits are shown but not enforced on this server.")));
+  const pay = (code, text, cls) => {
+    const btn = h("button", { class: cls }, text);
+    btn.addEventListener("click", busy(btn, async () => { try { await checkout(code); } catch (err) { toast(errorText(err)); } }));
+    return btn;
+  };
+  parts.push(h("div", { class: "grid-3 mt-16" }, b.plans.map((p) => h("div", { class: `card plan${p.code === plan.code ? " current" : ""}` },
+    h("h2", {}, p.name),
+    h("div", { class: "price" }, naira(p.price_ngn), p.price_ngn ? h("span", { class: "small muted" }, " a month") : null),
+    h("ul", {}, h("li", {}, `${fmt(p.orders_per_month)} orders a month`), h("li", {}, `${p.members} people`)),
+    p.code === plan.code && p.code !== "free" && owner && b.payments_enabled ? pay(p.code, "Pay for 30 more days", "")
+      : p.code === plan.code ? h("span", { class: "badge" }, "Current plan")
+      : p.price_ngn && owner && b.payments_enabled ? pay(p.code, `Choose ${p.name}`, "primary")
+      : null))));
+  if (owner && !b.payments_enabled) parts.push(notice("warn", "Online payments aren't set up on this server yet."));
+  if (owner && !state.me.email_verified && b.payments_enabled) parts.push(notice("warn", "Confirm your email on Your account before paying, so receipts reach you."));
+  if (!owner) parts.push(h("p", { class: "small muted" }, "Only an owner can change the plan."));
+  if (owner && b.payments && b.payments.length) {
+    parts.push(h("div", { class: "card mt-16" }, h("h2", { class: "mb-12" }, "Payments"), h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Started"), h("th", {}, "Plan"), h("th", { class: "num" }, "Amount"), h("th", {}, "Status"), h("th", {}, "Reference"))),
+      h("tbody", {}, b.payments.map((p) => h("tr", {},
+        h("td", { class: "small muted" }, when(p.created_at)), h("td", {}, p.plan), h("td", { class: "num" }, naira(p.amount_kobo / 100)),
+        h("td", {}, h("span", { class: `badge ${p.status === "paid" ? "ok" : p.status === "failed" ? "bad" : ""}` }, p.status)),
+        h("td", { class: "mono small" }, p.reference))))))));
+  }
+  return parts;
+}
+
 // ---- router ---------------------------------------------------------------------------------
 
 async function render() {
