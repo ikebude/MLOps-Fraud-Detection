@@ -78,12 +78,15 @@ class OrderStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         with self._conn() as conn:
+            # Write-ahead logging: readers (scoring, the web app) don't wait for a writer.
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
             conn.commit()

@@ -240,7 +240,7 @@ class Outcome(BaseModel):
     outcome: str = Field(..., description="fraud or legit")
 
 
-@app.post("/v1/orders/{transaction_id}/outcome")
+@app.post("/v1/orders/{transaction_id:path}/outcome")
 def record_outcome(transaction_id: str, body: Outcome, merchant: Merchant = Depends(require_merchant)) -> Dict[str, Any]:
     """What really happened: the customer paid (legit), or it was fraud. Feeds retraining."""
     if body.outcome not in ("fraud", "legit"):
@@ -263,7 +263,7 @@ def list_orders(
     return get_store(merchant.workspace_id).list(decision, review_status, outcome, before_id, limit)
 
 
-@app.get("/v1/orders/{transaction_id}")
+@app.get("/v1/orders/{transaction_id:path}")
 def get_order(transaction_id: str, merchant: Merchant = Depends(require_merchant)) -> Dict[str, Any]:
     order = get_store(merchant.workspace_id).find(transaction_id)
     if order is None:
@@ -281,7 +281,7 @@ class ReviewCall(BaseModel):
     note: Optional[str] = Field(default=None, max_length=500)
 
 
-@app.post("/v1/orders/{transaction_id}/review")
+@app.post("/v1/orders/{transaction_id:path}/review")
 def review_order(transaction_id: str, body: ReviewCall, merchant: Merchant = Depends(require_person)) -> Dict[str, Any]:
     if body.action not in ("approve", "reject"):
         raise HTTPException(status_code=422, detail="action must be approve or reject")

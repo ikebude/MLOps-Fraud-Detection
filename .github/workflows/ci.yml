@@ -29,7 +29,7 @@ jobs:
         run: |
           # keep in sync with Makefile COV_FLAGS
           python3 -m pytest tests/ -v \
-            --cov=src.utils.feature_engineering --cov=src.inference.scoring --cov=src.inference.score_api --cov=src.saas \
+            --cov=src.utils.feature_engineering --cov=src.inference.scoring --cov=src.inference.score_api --cov=src.saas --cov=src.utils.target_features \
             --cov-report=term-missing --cov-fail-under=70
           # Coverage is scoped to the modules this test suite actually targets
           # (feature engineering + the v2 scoring/API path). The rest of src/
@@ -53,6 +53,24 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Browser test of the web app
         run: python -m pytest -q tests/e2e
+
+  speed:
+    # Several clients scoring at once against a merchant with 5,000 earlier orders.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements-demo.txt -c constraints-demo.txt
+      - name: Where the time goes
+        run: python scripts/profile_scoring.py
+      - name: Load check
+        run: |
+          python scripts/load_check.py --orders 400 --clients 4 --p95-budget-ms 800
+          python -c "import json;r=json.load(open('reports/load_check.json'));print(f\"::notice::{r['orders_sent']} orders, {r['clients']} clients, {r['history_orders']} earlier orders: p50 {r['p50_ms']} ms, p95 {r['p95_ms']} ms, {r['orders_per_second']} orders a second, {r['errors']} errors\")"
 
   serving-with-history:
     # Scores the same test-period orders twice, alone and with the merchant's earlier orders,
