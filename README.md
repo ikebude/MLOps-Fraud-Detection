@@ -19,9 +19,27 @@ Designed and built by **Precious Chidiebere Ikebude** ([ikebude](https://github.
 | Data | 60,000 synthetic transactions over 180 days, 2.8% fraud, six injected fraud patterns |
 | Split | time-based: train on the first 70% of the period, test on the last 30% |
 | Test PR-AUC | **0.959** (95% CI 0.942–0.972), batch features |
-| Test PR-AUC through the live API path | **0.837** on 3,000 transactions scored one at a time |
+| Test PR-AUC through the live API path, order alone | **0.837** on 3,000 transactions scored one at a time |
+| Test PR-AUC through the merchant service, with history | **0.983** on 1,500 test orders, each scored with only that merchant's earlier orders (0.920 alone on the same orders); `scripts/eval_serving_history.py`, run in CI |
+| Merchant service speed | p50 262 ms, p95 317 ms, 15 orders a second, 4 clients at once against 5,000 earlier orders, one process on a 2-core CI machine; `scripts/load_check.py`, run in CI |
 | Recall if analysts review the top 5% | 0.994 |
 | Reproduce | `make demo` (no Docker, no database); CI retrains twice and fails if the numbers differ |
+
+## Moniguard as a service
+
+`src/saas/` and `web/` turn the model into a product a merchant can sign up for: a workspace per
+business, team members and API keys, scoring that remembers each merchant's earlier orders, a
+review queue, outcomes and stats, email (confirmation, password reset, invitations, daily review
+reminders) and plans paid through Paystack. One Docker image with HTTPS through Caddy and nightly
+backups: see [docs/GOING_LIVE.md](docs/GOING_LIVE.md). How it's protected and what's still open:
+[docs/SECURITY.md](docs/SECURITY.md). The stages it was built in: [docs/SAAS_PLAN.md](docs/SAAS_PLAN.md).
+
+Try it on a laptop:
+
+```bash
+pip install -r requirements-service.txt -c constraints-demo.txt
+uvicorn src.saas.service:app --reload     # then open http://127.0.0.1:8000/
+```
 
 ## Problem
 

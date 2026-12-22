@@ -82,5 +82,24 @@ def get_scorer():  # -> FraudScorer
 def hash_key(workspace_id: str) -> bytes:
     """Per-merchant key for hashing phones and addresses: the same phone hashes differently at
     two merchants, so their stores can't be joined."""
-    secret = os.getenv("MONIGUARD_HASH_KEY", "moniguard-dev-only-hash-key")
+    secret = os.getenv("MONIGUARD_HASH_KEY") or DEV_HASH_KEY
     return hashlib.sha256(f"{secret}:{workspace_id}".encode()).digest()
+
+
+DEV_HASH_KEY = "moniguard-dev-only-hash-key"
+
+
+def check_secrets() -> None:
+    """With MONIGUARD_REQUIRE_SECRETS=1 (set in the Docker image), refuse to start without the
+    settings a real server must have, rather than run with a development default."""
+    if os.getenv("MONIGUARD_REQUIRE_SECRETS", "0").strip() != "1":
+        return
+    problems = []
+    key = os.getenv("MONIGUARD_HASH_KEY", "")
+    if len(key) < 32 or key == DEV_HASH_KEY:
+        problems.append("MONIGUARD_HASH_KEY must be a random value of at least 32 characters "
+                        "(for example: python -c \"import secrets; print(secrets.token_urlsafe(48))\")")
+    if not os.getenv("MONIGUARD_PUBLIC_URL", "").startswith("https://"):
+        problems.append("MONIGUARD_PUBLIC_URL must be the https:// address people open")
+    if problems:
+        raise RuntimeError("Moniguard won't start: " + "; ".join(problems) + ". See docs/GOING_LIVE.md.")

@@ -1,0 +1,11 @@
+# The merchant service only (src/saas, the web app and scoring): what the Docker image installs.
+# Install with -c constraints-demo.txt for the versions CI tests.
+pandas>=2.0
+numpy>=1.24
+scikit-learn>=1.3
+xgboost-cpu>=2.1.1; sys_platform != "darwin"
+xgboost>=2.0; sys_platform == "darwin"
+joblib>=1.3
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.0

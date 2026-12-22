@@ -72,6 +72,49 @@ jobs:
           python scripts/load_check.py --orders 400 --clients 4 --p95-budget-ms 800
           python -c "import json;r=json.load(open('reports/load_check.json'));print(f\"::notice::{r['orders_sent']} orders, {r['clients']} clients, {r['history_orders']} earlier orders: p50 {r['p50_ms']} ms, p95 {r['p95_ms']} ms, {r['orders_per_second']} orders a second, {r['errors']} errors\")"
 
+  docker:
+    # Builds the merchant service image and uses it the way a merchant would.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Build the image
+        run: docker build -t moniguard:ci .
+      - name: A real server refuses development settings
+        run: |
+          if docker run --rm moniguard:ci python -c "from src.saas.workspaces import check_secrets; check_secrets()"; then
+            echo "::error::started without a hash key"; exit 1
+          fi
+      - name: Start it and use it like a merchant would
+        run: |
+          docker run -d --name mg -p 8000:8000 --read-only --tmpfs /tmp \
+            -e MONIGUARD_HASH_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+            -e MONIGUARD_PUBLIC_URL=https://moniguard.example.com \
+            -e MONIGUARD_ADMIN_EMAILS=admin@example.com moniguard:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          OUT=$(curl -fsS -X POST http://127.0.0.1:8000/v1/auth/signup -H "Content-Type: application/json" \
+            -d '{"email":"admin@example.com","password":"docker check password","workspace_name":"CI"}')
+          TOKEN=$(echo "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          WS=$(echo "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["id"])')
+          KEY=$(curl -fsS -X POST http://127.0.0.1:8000/v1/workspaces/$WS/api-keys -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" -d '{"name":"ci"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
+          for i in 1 2 3; do
+            curl -fsS -X POST http://127.0.0.1:8000/v1/orders/score -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+              -d "{\"transaction_id\":\"CI-$i\",\"timestamp\":\"2026-12-0${i}T12:00:00Z\",\"user_id\":\"C1\",\"amount\":45000,\"phone_number\":\"08031234567\"}" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); assert 0 <= d["score"] <= 1000, d; print("score", d["score"], d["decision"], "history", d["history_orders"])'
+          done
+          curl -fsS -o /dev/null -w "web app: %{http_code}\n" http://127.0.0.1:8000/app/
+          docker exec mg python -m src.saas.backup
+          docker exec mg python -m src.saas.reminders
+          echo "::notice::image size $(docker image inspect moniguard:ci --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1e6}')"
+      - name: Server log
+        if: always()
+        run: docker logs mg || true
+
   serving-with-history:
     # Scores the same test-period orders twice, alone and with the merchant's earlier orders,
     # and reports both. Informational: it fails only if the script itself breaks.

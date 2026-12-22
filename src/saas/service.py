@@ -204,6 +204,17 @@ def _score(workspace_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+@app.on_event("startup")
+def _startup() -> None:
+    from src.saas.workspaces import check_secrets
+
+    check_secrets()
+    try:
+        get_scorer()  # load the model now, so the first order isn't slow
+    except (FileNotFoundError, KeyError):
+        pass  # /v1/orders/score answers 503 until a model is in place
+
+
 @app.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok", "service": "moniguard"}
