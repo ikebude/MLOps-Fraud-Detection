@@ -26,7 +26,7 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from src.saas import ratelimit
+from src.saas import billing, mail, ratelimit
 from src.saas.accounts import API_KEY_PREFIX, MAX_NAME_LEN, MAX_PASSWORD_LEN, ROLES, AccountError, User
 from src.saas.bodylimit import BodySizeLimit
 from src.saas.orders import Order, to_payload
@@ -221,6 +221,8 @@ async def score_order(order: Order, request: Request, merchant: Merchant = Depen
         return {**existing, "duplicate": True, "history_orders": 0,
                 "latency_ms": round((time.perf_counter() - started) * 1000, 2)}
     payload = to_payload(order, hash_key(merchant.workspace_id))
+    # Counted for the plan before scoring; refused with 402 when the month's allowance is used up.
+    billing.count_order(get_control_plane(), merchant.workspace_id)
     try:
         result = await run_in_threadpool(_score, merchant.workspace_id, payload)
     except sqlite3.IntegrityError:
@@ -364,6 +366,7 @@ def signup(payload: SignupRequest, request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail="Sign-up is closed on this server")
     control = get_control_plane()
     user, workspace = control.signup(payload.email, payload.password, payload.workspace_name)
+    mail.send_email_check(control, user.email, control.request_email_check(user))
     return {
         "token": control.create_session(user),
         "user": _user_out(user),
@@ -385,9 +388,117 @@ def logout(creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)) -> 
     get_control_plane().revoke_session(creds.credentials)  # type: ignore[union-attr]
 
 
+class ResetRequest(BaseModel):
+    email: str = Field(..., max_length=254)
+
+
+class TokenOnly(BaseModel):
+    token: str = Field(..., max_length=200)
+
+
+class ResetConfirm(BaseModel):
+    token: str = Field(..., max_length=200)
+    password: str = Field(..., max_length=MAX_PASSWORD_LEN)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(..., max_length=MAX_PASSWORD_LEN)
+    new_password: str = Field(..., max_length=MAX_PASSWORD_LEN)
+
+
+class InviteAccept(BaseModel):
+    token: str = Field(..., max_length=200)
+    password: Optional[str] = Field(default=None, max_length=MAX_PASSWORD_LEN)
+
+
+RESET_SENT = "If an account uses that email, a link to reset the password is on its way."
+
+
+@app.post("/v1/auth/password-reset", status_code=202)
+def password_reset_request(payload: ResetRequest, request: Request) -> Dict[str, Any]:
+    ratelimit.enforce(ratelimit.AUTH_LIMIT, ratelimit.client_ip(request))
+    control = get_control_plane()
+    found = control.request_password_reset(payload.email)
+    if found:
+        mail.send_password_reset(control, *found)
+    # Same answer whether or not the account exists.
+    return {"detail": RESET_SENT}
+
+
+@app.post("/v1/auth/password-reset/confirm")
+def password_reset_confirm(payload: ResetConfirm, request: Request) -> Dict[str, Any]:
+    ratelimit.enforce(ratelimit.AUTH_LIMIT, ratelimit.client_ip(request))
+    control = get_control_plane()
+    user = control.reset_password(payload.token, payload.password)
+    mail.send_password_changed(control, user.email)
+    return {"detail": "Your password is changed. Sign in with the new one."}
+
+
+@app.post("/v1/auth/verify-email", status_code=202)
+def verify_email_request(request: Request, user: User = Depends(require_user)) -> Dict[str, Any]:
+    ratelimit.enforce(ratelimit.AUTH_LIMIT, ratelimit.client_ip(request))
+    if user.email_verified:
+        return {"detail": "Your email is already confirmed."}
+    control = get_control_plane()
+    mail.send_email_check(control, user.email, control.request_email_check(user))
+    return {"detail": f"A confirmation link is on its way to {user.email}."}
+
+
+@app.post("/v1/auth/verify-email/confirm")
+def verify_email_confirm(payload: TokenOnly, request: Request) -> Dict[str, Any]:
+    ratelimit.enforce(ratelimit.AUTH_LIMIT, ratelimit.client_ip(request))
+    email = get_control_plane().confirm_email(payload.token)
+    return {"detail": f"Thanks, {email} is confirmed."}
+
+
+@app.post("/v1/me/password")
+def change_password(
+    payload: PasswordChange,
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+) -> Dict[str, Any]:
+    ratelimit.enforce(ratelimit.AUTH_LIMIT, ratelimit.client_ip(request))
+    user = require_user(creds)
+    control = get_control_plane()
+    control.change_password(user, payload.current_password, payload.new_password, creds.credentials)  # type: ignore[union-attr]
+    mail.send_password_changed(control, user.email)
+    return {"detail": "Your password is changed. You were signed out on other devices."}
+
+
+@app.post("/v1/invites/accept")
+def accept_invite(payload: InviteAccept, request: Request) -> Dict[str, Any]:
+    ratelimit.enforce(ratelimit.AUTH_LIMIT, ratelimit.client_ip(request))
+    control = get_control_plane()
+    user, workspace_id, created = control.accept_invite(payload.token, payload.password)
+    workspace = control.get_workspace(workspace_id)
+    out: Dict[str, Any] = {
+        "user": _user_out(user),
+        "workspace": {"id": workspace_id, "name": workspace.name if workspace else ""},
+        "new_account": created,
+    }
+    if created:
+        out["token"] = control.create_session(user)
+    else:
+        out["detail"] = "You've joined. Sign in to see the business."
+    return out
+
+
 @app.get("/v1/me")
 def me(user: User = Depends(require_user)) -> Dict[str, Any]:
-    return {"user": _user_out(user), "workspaces": get_control_plane().workspaces_for(user)}
+    control = get_control_plane()
+    out = _user_out(user)
+    out["review_reminders"] = control.wants_digest(user.id)
+    return {"user": out, "workspaces": control.workspaces_for(user)}
+
+
+class Preferences(BaseModel):
+    review_reminders: bool
+
+
+@app.put("/v1/me/preferences")
+def set_preferences(payload: Preferences, user: User = Depends(require_user)) -> Dict[str, Any]:
+    get_control_plane().set_digest(user, payload.review_reminders)
+    return {"review_reminders": payload.review_reminders}
 
 
 @app.post("/v1/workspaces", status_code=201)
@@ -407,7 +518,33 @@ def add_member(workspace_id: str, payload: MemberAdd, user: User = Depends(requi
     require_owner(workspace_id, user)
     if payload.role not in ROLES:
         raise HTTPException(status_code=422, detail=f"Role must be one of: {', '.join(ROLES)}")
-    return get_control_plane().add_member(user, workspace_id, payload.email, payload.role)
+    control = get_control_plane()
+    if payload.email.strip().lower() not in {m["email"] for m in control.members(workspace_id)}:
+        billing.check_members(control, workspace_id)
+    try:
+        added = control.add_member(user, workspace_id, payload.email, payload.role)
+        return {"status": "added", **added}
+    except AccountError as exc:
+        if exc.status != 404:
+            raise
+    # No account yet: send an invitation instead.
+    token = control.invite(user, workspace_id, payload.email, payload.role)
+    workspace = control.get_workspace(workspace_id)
+    email = payload.email.strip().lower()
+    mail.send_invite(control, email, token, workspace.name if workspace else "a business", user.email, payload.role)
+    return {"status": "invited", "email": email, "role": payload.role}
+
+
+@app.get("/v1/workspaces/{workspace_id}/invites")
+def list_invites(workspace_id: str, user: User = Depends(require_user)) -> Dict[str, Any]:
+    require_owner(workspace_id, user)
+    return {"invites": get_control_plane().pending_invites(workspace_id)}
+
+
+@app.delete("/v1/workspaces/{workspace_id}/invites/{invite_id}", status_code=204)
+def cancel_invite(workspace_id: str, invite_id: int, user: User = Depends(require_user)) -> None:
+    require_owner(workspace_id, user)
+    get_control_plane().cancel_invite(user, workspace_id, invite_id)
 
 
 @app.delete("/v1/workspaces/{workspace_id}/members/{member_id}", status_code=204)
@@ -446,7 +583,30 @@ def workspace_audit(workspace_id: str, user: User = Depends(require_user)) -> Di
 
 @app.get("/v1/admin/workspaces")
 def admin_workspaces(_: User = Depends(require_admin)) -> Dict[str, Any]:
-    return {"workspaces": get_control_plane().admin_list_workspaces()}
+    control = get_control_plane()
+    rows = control.admin_list_workspaces()
+    for row in rows:
+        sub = billing.subscription(control, row["id"])
+        row["plan"], row["plan_ends"] = sub["plan"], sub["current_period_end"]
+        row["orders_this_month"] = billing.orders_used(control, row["id"])
+    return {"workspaces": rows}
+
+
+class PlanGrant(BaseModel):
+    plan: str = Field(..., max_length=20)
+    days: int = Field(30, ge=0, le=3660)
+
+
+@app.post("/v1/admin/workspaces/{workspace_id}/plan")
+def admin_set_plan(workspace_id: str, payload: PlanGrant, admin: User = Depends(require_admin)) -> Dict[str, Any]:
+    """Give a plan by hand (pilots, bank transfers). Recorded in the audit log."""
+    return billing.admin_set_plan(get_control_plane(), admin, workspace_id, payload.plan, payload.days)
+
+
+@app.get("/v1/admin/emails")
+def admin_emails(_: User = Depends(require_admin)) -> Dict[str, Any]:
+    """Addresses, subjects and status only; bodies hold one-time links."""
+    return {"smtp_configured": mail.smtp_configured(), "emails": mail.outbox_status(get_control_plane())}
 
 
 @app.get("/v1/admin/users")
@@ -463,3 +623,48 @@ def admin_suspend(workspace_id: str, payload: SuspendRequest, admin: User = Depe
 @app.get("/v1/admin/audit")
 def admin_audit(_: User = Depends(require_admin)) -> Dict[str, Any]:
     return {"entries": get_control_plane().audit_entries()}
+
+
+# ---- Plans and payments ------------------------------------------------------------------
+
+
+class CheckoutRequest(BaseModel):
+    plan: str = Field(..., max_length=20)
+
+
+class VerifyRequest(BaseModel):
+    reference: str = Field(..., max_length=60)
+
+
+@app.get("/v1/workspaces/{workspace_id}/billing")
+def billing_status(workspace_id: str, user: User = Depends(require_user)) -> Dict[str, Any]:
+    role = _member_role(user, workspace_id)
+    return billing.status(get_control_plane(), workspace_id, include_payments=role == "owner")
+
+
+@app.post("/v1/workspaces/{workspace_id}/billing/checkout")
+async def billing_checkout(workspace_id: str, payload: CheckoutRequest, user: User = Depends(require_user)) -> Dict[str, Any]:
+    """Start a Paystack payment. The browser is sent to Paystack's checkout page to pay."""
+    require_owner(workspace_id, user)
+    callback = f"{mail.public_url()}/app/#/billing"
+    return await run_in_threadpool(
+        billing.start_checkout, get_control_plane(), user, workspace_id, payload.plan, callback
+    )
+
+
+@app.post("/v1/workspaces/{workspace_id}/billing/verify")
+async def billing_verify(workspace_id: str, payload: VerifyRequest, user: User = Depends(require_user)) -> Dict[str, Any]:
+    require_owner(workspace_id, user)
+    return await run_in_threadpool(billing.verify_payment, get_control_plane(), workspace_id, payload.reference)
+
+
+@app.post("/v1/billing/paystack/webhook", include_in_schema=False)
+async def paystack_webhook(request: Request) -> Dict[str, Any]:
+    """Paystack calls this after a payment. The signature proves the call came from Paystack."""
+    raw = await request.body()
+    ok = await run_in_threadpool(
+        billing.handle_webhook, get_control_plane(), raw, request.headers.get("x-paystack-signature", "")
+    )
+    if not ok:
+        raise HTTPException(status_code=401, detail="Bad signature")
+    return {"received": True}

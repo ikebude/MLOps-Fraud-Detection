@@ -123,7 +123,7 @@ function signinPage() {
     }
   }));
   authPage("Sign in", "Check pay-on-delivery orders before you ship them.", form,
-    h("span", {}, "New here? ", h("a", { href: "#/signup" }, "Create an account")));
+    h("span", {}, h("a", { href: "#/forgot" }, "Forgot your password?"), " · New here? ", h("a", { href: "#/signup" }, "Create an account")));
 }
 
 function signupPage() {
@@ -156,6 +156,101 @@ function signupPage() {
     h("span", {}, "Already have an account? ", h("a", { href: "#/signin" }, "Sign in")));
 }
 
+// ---- links from emails ----------------------------------------------------------------------
+// Links in emails look like /app/#reset=TOKEN. The token is moved out of the address bar
+// (and browser history) into this tab's storage before the page is drawn.
+const LINK_KEY = "mg.link";
+
+function takeEmailLink() {
+  const m = (location.hash || "").match(/^#(reset|verify|invite)=([A-Za-z0-9_-]{10,200})$/);
+  if (!m) return;
+  sessionStorage.setItem(LINK_KEY, JSON.stringify({ kind: m[1], token: m[2] }));
+  history.replaceState(null, "", `${location.pathname}#/${m[1]}`);
+}
+
+function linkToken(kind) {
+  try {
+    const link = JSON.parse(sessionStorage.getItem(LINK_KEY) || "null");
+    return link && link.kind === kind ? link.token : null;
+  } catch { return null; }
+}
+
+const forgetLink = () => sessionStorage.removeItem(LINK_KEY);
+const backToSignIn = () => h("span", {}, h("a", { href: "#/signin" }, "Back to sign in"));
+
+function simpleForm(fields, buttonText, onSubmit) {
+  const msg = h("div");
+  const submit = h("button", { class: "primary mt-16", type: "submit" }, buttonText);
+  const form = h("form", {}, fields, msg, submit);
+  form.addEventListener("submit", busy(submit, async () => {
+    clear(msg);
+    try { await onSubmit(msg); } catch (err) { msg.append(notice("bad", errorText(err))); }
+  }));
+  return form;
+}
+
+function forgotPage() {
+  const email = h("input", { type: "email", autocomplete: "username", required: true });
+  const form = simpleForm([field("Email", email)], "Send reset link", async (msg) => {
+    const res = await api("POST", "/v1/auth/password-reset", { json: { email: email.value } });
+    msg.append(notice("ok", res.detail));
+  });
+  authPage("Reset your password", "We'll email you a link to choose a new one.", form, backToSignIn());
+}
+
+function resetPage() {
+  const token = linkToken("reset");
+  if (!token) {
+    authPage("Reset your password", "", notice("warn", "Open the link from your email to choose a new password."), backToSignIn());
+    return;
+  }
+  const password = h("input", { type: "password", autocomplete: "new-password", minlength: 10, required: true });
+  const form = simpleForm([field("New password", password, "At least 10 characters.")], "Save new password", async (msg) => {
+    const res = await api("POST", "/v1/auth/password-reset/confirm", { json: { token, password: password.value } });
+    forgetLink();
+    msg.append(notice("ok", res.detail));
+  });
+  authPage("Choose a new password", "", form, backToSignIn());
+}
+
+function verifyPage() {
+  const token = linkToken("verify");
+  const out = h("div", {}, token ? h("p", { class: "muted" }, "Confirming…") : notice("warn", "Open the link from your email to confirm it."));
+  if (token) {
+    api("POST", "/v1/auth/verify-email/confirm", { json: { token } })
+      .then((res) => { forgetLink(); if (state.me) state.me.email_verified = true; clear(out).append(notice("ok", res.detail)); })
+      .catch((err) => clear(out).append(notice("bad", errorText(err))));
+  }
+  authPage("Confirm your email", "", out, h("span", {}, h("a", { href: "#/overview" }, "Go to Moniguard")));
+}
+
+function invitePage() {
+  const token = linkToken("invite");
+  if (!token) {
+    authPage("Join a business", "", notice("warn", "Open the invitation link from your email."), backToSignIn());
+    return;
+  }
+  const password = h("input", { type: "password", autocomplete: "new-password", minlength: 10 });
+  const form = simpleForm([
+    h("p", { class: "muted small" }, "New to Moniguard? Choose a password to create your account. Already have one? Leave it blank."),
+    field("Password", password, "At least 10 characters."),
+  ], "Join", async (msg) => {
+    const res = await api("POST", "/v1/invites/accept", { json: { token, password: password.value || null } });
+    forgetLink();
+    if (res.token) {
+      session.token = res.token;
+      session.workspace = res.workspace.id;
+      state.me = null;
+      location.hash = "#/overview";
+      return;
+    }
+    msg.append(notice("ok", res.detail));
+  });
+  authPage("Join a business", "You've been invited to review orders on Moniguard.", form, backToSignIn());
+}
+
+const PUBLIC_PAGES = { signin: signinPage, signup: signupPage, forgot: forgotPage, reset: resetPage, verify: verifyPage, invite: invitePage };
+
 // ---- the signed-in shell --------------------------------------------------------------------
 
 async function loadMe() {
@@ -184,6 +279,7 @@ const NAV = [
   ["keys", "API keys"],
   ["team", "Team"],
   ["settings", "Settings"],
+  ["billing", "Plan and billing"],
   ["activity", "Activity"],
 ];
 
@@ -211,7 +307,7 @@ function shell(active, content) {
   clear(root).appendChild(
     h("div", { class: "layout" },
       h("aside", { class: "sidebar" }, logo(), picker, h("nav", { "aria-label": "Main" }, navItems),
-        h("div", { class: "foot" }, h("div", {}, state.me ? state.me.email : ""), signOut)),
+        h("div", { class: "foot" }, h("div", {}, h("a", { href: "#/account" }, state.me ? state.me.email : "")), signOut)),
       h("main", { class: "main", id: "main" }, content)));
 }
 
@@ -537,16 +633,27 @@ async function teamPage() {
     const add = h("button", { class: "primary", type: "submit" }, "Add");
     const msg = h("div");
     const form = h("form", { class: "card" }, h("div", { class: "row" }, h("div", { class: "grow" }, email), role, add),
-      h("p", { class: "hint" }, "They need a Moniguard account with this email first."), msg);
+      h("p", { class: "hint" }, "If they don't have a Moniguard account yet, they get an email invitation."), msg);
     form.addEventListener("submit", busy(add, async () => {
       clear(msg);
       try {
-        await api("POST", `/v1/workspaces/${ws()}/members`, { json: { email: email.value, role: role.value } });
-        toast("Added");
+        const out = await api("POST", `/v1/workspaces/${ws()}/members`, { json: { email: email.value, role: role.value } });
+        toast(out.status === "invited" ? `Invitation sent to ${out.email}` : "Added");
         render();
       } catch (err) { msg.append(notice("bad", errorText(err))); }
     }));
     parts.push(form);
+    const invites = (await api("GET", `/v1/workspaces/${ws()}/invites`)).invites;
+    if (invites.length) {
+      parts.push(h("div", { class: "card mt-16" }, h("h2", { class: "mb-12" }, "Invitations waiting"),
+        h("div", { class: "table-wrap" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Email"), h("th", {}, "Role"), h("th", {}, "Sent"), h("th", {}, ""))),
+          h("tbody", {}, invites.map((i) => h("tr", {},
+            h("td", {}, i.email), h("td", {}, i.role === "owner" ? "Owner" : "Analyst"), h("td", { class: "small muted" }, when(i.created_at)),
+            h("td", {}, h("button", { class: "danger", onclick: async () => {
+              try { await api("DELETE", `/v1/workspaces/${ws()}/invites/${i.id}`); toast("Cancelled"); render(); } catch (err) { toast(errorText(err)); }
+            } }, "Cancel")))))))));
+    }
   }
   parts.push(h("div", { class: "table-wrap mt-16" }, h("table", {},
     h("thead", {}, h("tr", {}, h("th", {}, "Email"), h("th", {}, "Role"), h("th", {}, "Added"), h("th", {}, ""))),
@@ -610,6 +717,10 @@ const ACTIONS = {
   "member.invite_cancel": "Cancelled an invitation",
   "member.join": "Joined the business",
   "user.signup": "Signed up",
+  "billing.checkout": "Started a payment",
+  "billing.paid": "Paid for a plan",
+  "billing.admin_set_plan": "Plan set by Moniguard",
+  "user.password_change": "Changed their password",
   "member.add": "Added a team member",
   "member.remove": "Removed a team member",
   "workspace.create": "Created the business",
@@ -637,14 +748,29 @@ async function activityPage() {
 
 async function adminPage() {
   if (!state.me.is_admin) return [notice("bad", "This page is for Moniguard admins.")];
-  const [wsOut, users] = await Promise.all([api("GET", "/v1/admin/workspaces"), api("GET", "/v1/admin/users")]);
+  const [wsOut, users, emails] = await Promise.all([
+    api("GET", "/v1/admin/workspaces"), api("GET", "/v1/admin/users"), api("GET", "/v1/admin/emails"),
+  ]);
+  const planCell = (w) => {
+    const plan = h("select", { "aria-label": `Plan for ${w.name}` },
+      ["free", "growth", "scale"].map((p) => h("option", { value: p, selected: w.plan === p }, p[0].toUpperCase() + p.slice(1))));
+    const days = h("input", { type: "number", min: 0, max: 3660, value: 30, "aria-label": "Days", class: "days" });
+    const save = h("button", {}, "Give");
+    save.addEventListener("click", busy(save, async () => {
+      try { await api("POST", `/v1/admin/workspaces/${w.id}/plan`, { json: { plan: plan.value, days: Number(days.value) } }); toast("Plan set"); render(); } catch (err) { toast(errorText(err)); }
+    }));
+    return h("div", { class: "row" }, plan, days, save);
+  };
   return [
     pageHead("Admin", "Every business and user on this server."),
     h("h2", { class: "mb-12" }, "Businesses"),
     h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "num" }, "Members"), h("th", { class: "num" }, "Active keys"), h("th", {}, "Status"), h("th", {}, ""))),
+      h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "num" }, "Members"), h("th", { class: "num" }, "Keys"),
+        h("th", { class: "num" }, "Orders this month"), h("th", {}, "Plan"), h("th", {}, "Status"), h("th", {}, ""))),
       h("tbody", {}, wsOut.workspaces.map((w) => h("tr", {},
         h("td", {}, w.name), h("td", { class: "num" }, fmt(w.members)), h("td", { class: "num" }, fmt(w.active_keys)),
+        h("td", { class: "num" }, fmt(w.orders_this_month)),
+        h("td", {}, planCell(w), w.plan !== "free" && w.plan_ends ? h("div", { class: "hint" }, `Until ${when(w.plan_ends)}`) : null),
         h("td", {}, w.suspended ? h("span", { class: "badge bad" }, "Suspended") : h("span", { class: "badge ok" }, "Active")),
         h("td", {}, h("button", { class: w.suspended ? "" : "danger", onclick: async () => {
           if (!window.confirm(w.suspended ? `Restore ${w.name}?` : `Suspend ${w.name}? Its keys stop working at once.`)) return;
@@ -655,24 +781,149 @@ async function adminPage() {
       h("thead", {}, h("tr", {}, h("th", {}, "Email"), h("th", { class: "num" }, "Businesses"), h("th", {}, "Joined"), h("th", {}, ""))),
       h("tbody", {}, users.users.map((u) => h("tr", {},
         h("td", {}, u.email), h("td", { class: "num" }, fmt(u.workspaces)), h("td", { class: "small muted" }, when(u.created_at)),
-        h("td", {}, u.is_admin ? h("span", { class: "badge" }, "Admin") : null))))))
+        h("td", {}, u.is_admin ? h("span", { class: "badge" }, "Admin") : null)))))),
+    h("h2", { class: "mt-20 mb-12" }, "Emails"),
+    emails.smtp_configured ? null : notice("warn", "No mail server is set, so emails wait on the server. See docs/GOING_LIVE.md."),
+    emails.emails.length ? h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "To"), h("th", {}, "Subject"), h("th", {}, "Queued"), h("th", {}, "Status"))),
+      h("tbody", {}, emails.emails.map((e) => h("tr", {},
+        h("td", {}, e.to_email), h("td", {}, e.subject), h("td", { class: "small muted" }, when(e.created_at)),
+        h("td", {}, e.sent_at ? h("span", { class: "badge ok" }, "Sent") : e.last_error ? h("span", { class: "badge bad", title: e.last_error }, `Failed ${e.attempts}x`) : h("span", { class: "badge" }, "Waiting"))))))) : h("div", { class: "empty" }, "No emails yet."),
   ];
+}
+
+// ---- your account, plan and billing ---------------------------------------------------------
+
+async function accountPage() {
+  const current = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const next = h("input", { type: "password", autocomplete: "new-password", minlength: 10, required: true });
+  const pwForm = simpleForm([field("Current password", current), field("New password", next, "At least 10 characters.")],
+    "Change password", async (msg) => {
+      const res = await api("POST", "/v1/me/password", { json: { current_password: current.value, new_password: next.value } });
+      current.value = ""; next.value = "";
+      msg.append(notice("ok", res.detail));
+    });
+  const resend = h("button", {}, "Send confirmation link");
+  resend.addEventListener("click", busy(resend, async () => {
+    try { toast((await api("POST", "/v1/auth/verify-email")).detail); } catch (err) { toast(errorText(err)); }
+  }));
+  return [
+    pageHead("Your account"),
+    h("div", { class: "card" }, h("h2", {}, "Email"), h("p", {}, state.me.email),
+      state.me.email_verified ? h("span", { class: "badge ok" }, "Confirmed")
+        : h("div", {}, h("p", { class: "muted small" }, "Not confirmed yet. You need a confirmed email to pay for a plan, and to trust password reset links."), resend)),
+    reminderCard(),
+    h("div", { class: "card" }, h("h2", {}, "Password"), pwForm),
+  ];
+}
+
+function reminderCard() {
+  const box = h("input", { type: "checkbox", id: "reminders", class: "check", checked: state.me.review_reminders !== false });
+  box.addEventListener("change", async () => {
+    try {
+      await api("PUT", "/v1/me/preferences", { json: { review_reminders: box.checked } });
+      state.me.review_reminders = box.checked;
+      toast(box.checked ? "You'll get a daily email when orders are waiting." : "Review reminders are off.");
+    } catch (err) { box.checked = !box.checked; toast(errorText(err)); }
+  });
+  return h("div", { class: "card" }, h("h2", {}, "Emails"),
+    h("div", { class: "row" }, box, h("label", { for: "reminders", class: "inline" }, "Email me once a day when orders are waiting for review")));
+}
+
+const naira = (n) => (n ? ngn(n) : "Free");
+
+function meter(label, used, limit) {
+  const share = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return h("div", { class: "mt-12" },
+    h("div", { class: "row" }, h("div", { class: "grow small" }, label), h("div", { class: "small muted" }, `${fmt(used)} of ${fmt(limit)}`)),
+    h("div", { class: "meter", role: "progressbar", "aria-label": label, "aria-valuenow": used, "aria-valuemax": limit },
+      h("div", { class: `meter-fill w-${step5(share)}${share >= 100 ? " full" : ""}` })));
+}
+
+async function checkout(plan) {
+  const res = await api("POST", `/v1/workspaces/${ws()}/billing/checkout`, { json: { plan } });
+  const url = new URL(res.authorization_url);
+  // The server only returns Paystack addresses; check again before leaving the app.
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".paystack.com")) throw new ApiError(502, "Unexpected payment page.");
+  location.assign(url.href);
+}
+
+async function billingPage(query) {
+  const owner = isOwner();
+  const params = new URLSearchParams(query || "");
+  const ref = owner ? (params.get("reference") || params.get("trxref")) : null;
+  const parts = [];
+  let b = null;
+  if (ref) {
+    // Back from Paystack: ask it directly, in case its webhook hasn't arrived yet.
+    history.replaceState(null, "", `${location.pathname}#/billing`);
+    try {
+      b = await api("POST", `/v1/workspaces/${ws()}/billing/verify`, { json: { reference: ref } });
+      parts.push(notice("ok", `Thanks. ${currentWorkspace().name} is on the ${b.plan.name} plan.`));
+    } catch (err) {
+      parts.push(notice("warn", `${errorText(err)} If you paid, the plan updates as soon as Paystack confirms it.`));
+    }
+  }
+  b = b || await api("GET", `/v1/workspaces/${ws()}/billing`);
+  const plan = b.plan;
+  const ends = b.current_period_end && plan.code !== "free" ? `Paid until ${when(b.current_period_end)}.` : "";
+  parts.unshift(pageHead("Plan and billing", `${currentWorkspace().name} is on the ${plan.name} plan.`));
+  if (b.lapsed) parts.push(notice("warn", "The paid plan ended, so this business is back on Free. Pay again to restore it."));
+  parts.push(h("div", { class: "card" }, h("h2", {}, `This month (${b.usage.month})`),
+    meter("Orders scored", b.usage.orders, plan.orders_per_month),
+    meter("People, invitations included", b.usage.members, plan.members),
+    h("p", { class: "small muted mt-12" }, ends, b.enforced ? "" : " Limits are shown but not enforced on this server.")));
+  const pay = (code, text, cls) => {
+    const btn = h("button", { class: cls }, text);
+    btn.addEventListener("click", busy(btn, async () => { try { await checkout(code); } catch (err) { toast(errorText(err)); } }));
+    return btn;
+  };
+  parts.push(h("div", { class: "grid-3 mt-16" }, b.plans.map((p) => h("div", { class: `card plan${p.code === plan.code ? " current" : ""}` },
+    h("h2", {}, p.name),
+    h("div", { class: "price" }, naira(p.price_ngn), p.price_ngn ? h("span", { class: "small muted" }, " a month") : null),
+    h("ul", {}, h("li", {}, `${fmt(p.orders_per_month)} orders a month`), h("li", {}, `${p.members} people`)),
+    p.code === plan.code && p.code !== "free" && owner && b.payments_enabled ? pay(p.code, "Pay for 30 more days", "")
+      : p.code === plan.code ? h("span", { class: "badge" }, "Current plan")
+      : p.price_ngn && owner && b.payments_enabled ? pay(p.code, `Choose ${p.name}`, "primary")
+      : null))));
+  if (owner && !b.payments_enabled) parts.push(notice("warn", "Online payments aren't set up on this server yet."));
+  if (owner && !state.me.email_verified && b.payments_enabled) parts.push(notice("warn", "Confirm your email on Your account before paying, so receipts reach you."));
+  if (!owner) parts.push(h("p", { class: "small muted" }, "Only an owner can change the plan."));
+  if (owner && b.payments && b.payments.length) {
+    parts.push(h("div", { class: "card mt-16" }, h("h2", { class: "mb-12" }, "Payments"), h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Started"), h("th", {}, "Plan"), h("th", { class: "num" }, "Amount"), h("th", {}, "Status"), h("th", {}, "Reference"))),
+      h("tbody", {}, b.payments.map((p) => h("tr", {},
+        h("td", { class: "small muted" }, when(p.created_at)), h("td", {}, p.plan), h("td", { class: "num" }, naira(p.amount_kobo / 100)),
+        h("td", {}, h("span", { class: `badge ${p.status === "paid" ? "ok" : p.status === "failed" ? "bad" : ""}` }, p.status)),
+        h("td", { class: "mono small" }, p.reference))))))));
+  }
+  return parts;
 }
 
 // ---- router ---------------------------------------------------------------------------------
 
 async function render() {
+  takeEmailLink();
   const hash = location.hash || "#/overview";
   const [path, query] = hash.slice(1).split("?");
   const parts = path.split("/").filter(Boolean);
+  const publicPage = PUBLIC_PAGES[parts[0]];
+  if (publicPage && (!session.token || ["reset", "verify", "invite"].includes(parts[0]))) {
+    publicPage();
+    return;
+  }
   if (!session.token) {
-    if (parts[0] === "signup") signupPage(); else signinPage();
+    signinPage();
     return;
   }
   try {
     if (!state.me) await loadMe();
-    if (parts[0] === "signin" || parts[0] === "signup" || !parts.length) {
+    if (parts[0] === "signin" || parts[0] === "signup" || parts[0] === "forgot" || !parts.length) {
       location.hash = "#/overview";
+      return;
+    }
+    if (parts[0] === "account") {
+      shell("account", await accountPage());
       return;
     }
     if (!ws() && parts[0] !== "admin") {
@@ -691,6 +942,7 @@ async function render() {
     else if (page === "team") content = await teamPage();
     else if (page === "settings") content = await settingsPage();
     else if (page === "activity") content = await activityPage();
+    else if (page === "billing") content = await billingPage(query);
     else if (page === "admin") content = await adminPage();
     else content = [pageHead("Not found"), h("p", {}, h("a", { href: "#/overview" }, "Go to the overview"))];
     shell(page === "orders" && parts[1] ? "orders" : page, content);
