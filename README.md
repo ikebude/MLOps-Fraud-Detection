@@ -1,10 +1,47 @@
-# Moniguard: fraud scoring for Nigerian pay-on-delivery e-commerce
+# Moniguard
 
-Moniguard gives each pay-on-delivery order a fraud risk score from 0 to 1000, a decision
-(approve, review or block) and the features that drove the score. It is my own product, built
-end to end: synthetic data generator, feature pipeline, XGBoost + Isolation Forest ensemble,
-FastAPI scoring service, analyst dashboard, and a Docker Compose stack with Airflow, MLflow,
-Postgres, Prometheus and Grafana.
+Know which pay-on-delivery orders to ship, confirm, ask a deposit for, or stop, before the rider
+leaves. Built for Nigerian online shops, Instagram and WhatsApp sellers, and their delivery teams.
+
+**For shops**
+
+- **A next step, not just a score.** Every order gets a 0 to 1000 risk score, the reasons, and what
+  to do: ship it, confirm on WhatsApp (the message is written for you), ask for the delivery fee
+  first, ask for a deposit, take payment before dispatch, or don't ship. You set where each step starts.
+- **It knows your customers.** Two delivered orders on a phone make a known good customer, who is
+  shipped without fuss. Three refused, unanswered or rescheduled deliveries on a phone mean payment
+  before dispatch next time. The same phone written `0803…`, `+234…` or `234…` is one phone.
+- **Transfers are checked, not trusted.** Bank-transfer and USSD orders wait until someone on your
+  team confirms the money is in the account. A screenshot or SMS alert never counts.
+- **Try a change before you make it.** See how the last 30 days would have gone with new lines:
+  how much more work for your team, how many known frauds caught, how many good customers stopped.
+- **Start with your history.** Import past orders with what happened to them, so good customers
+  and failed deliveries count from day one.
+- **Fair by design.** Age and gender are never used. Phones and addresses are kept only as keyed
+  hashes, and no shop's customer list is ever shared with another.
+- **Simple plans.** Paid ahead through Paystack for 1, 3 or 12 months (a year costs ten), with
+  reminders before a plan ends.
+
+**For whoever runs the server:** one Docker Compose file with HTTPS, a jobs container for emails,
+reminders and checked nightly backups, and settings for the Terms, Privacy and Refunds pages:
+[docs/GOING_LIVE.md](docs/GOING_LIVE.md). People using it: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+Security and what's still open: [docs/SECURITY.md](docs/SECURITY.md).
+
+Try it on a laptop:
+
+```bash
+pip install -r requirements-service.txt -c constraints-demo.txt
+uvicorn src.saas.service:app --reload     # then open http://127.0.0.1:8000/
+```
+
+---
+
+## How the model works, and how well
+
+The model is an XGBoost + Isolation Forest ensemble on engineered order, history, device and payment
+features, served by `src/saas/` (the product) and trained by `scripts/offline_train_demo.py`. The
+older streaming stack in `src/` (Airflow, Kafka, MLflow, Postgres, Prometheus, Grafana) and the
+Flask dashboard in `moniguard/` are the first research prototype; the product doesn't use them.
 
 [![CI](https://github.com/ikebude/mlops-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/ikebude/mlops-fraud-detection/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://python.org)
@@ -12,7 +49,7 @@ Postgres, Prometheus and Grafana.
 
 Designed and built by **Precious Chidiebere Ikebude** ([ikebude](https://github.com/ikebude)).
 
-**At a glance (synthetic data only, see [Results](#results)):**
+**At a glance (synthetic data only, see [Results](#results); `reports/metrics.json` has the numbers for the model in this commit):**
 
 | | |
 |---|---|
@@ -25,21 +62,12 @@ Designed and built by **Precious Chidiebere Ikebude** ([ikebude](https://github.
 | Recall if analysts review the top 5% | 0.994 |
 | Reproduce | `make demo` (no Docker, no database); CI retrains twice and fails if the numbers differ |
 
-## Moniguard as a service
+### Inside the service
 
-`src/saas/` and `web/` turn the model into a product a merchant can sign up for: a workspace per
-business, team members and API keys, scoring that remembers each merchant's earlier orders, a
-review queue, outcomes and stats, email (confirmation, password reset, invitations, daily review
-reminders) and plans paid through Paystack. One Docker image with HTTPS through Caddy and nightly
-backups: see [docs/GOING_LIVE.md](docs/GOING_LIVE.md). How it's protected and what's still open:
-[docs/SECURITY.md](docs/SECURITY.md). The stages it was built in: [docs/SAAS_PLAN.md](docs/SAAS_PLAN.md).
-
-Try it on a laptop:
-
-```bash
-pip install -r requirements-service.txt -c constraints-demo.txt
-uvicorn src.saas.service:app --reload     # then open http://127.0.0.1:8000/
-```
+`src/saas/` and `web/` hold the product: a workspace per business, team members and API keys,
+scoring that remembers each merchant's earlier orders, next steps (`src/saas/ladder.py`), the
+review queue, deliveries, transfer checks, outcomes and stats, email, and Paystack plans. The
+stages it was built in: [docs/SAAS_PLAN.md](docs/SAAS_PLAN.md).
 
 ## Problem
 
