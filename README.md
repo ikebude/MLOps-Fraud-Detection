@@ -55,8 +55,8 @@ Designed and built by **Precious Chidiebere Ikebude** ([ikebude](https://github.
 |---|---|
 | Data | 60,000 synthetic transactions over 180 days, 2.8% fraud, six injected fraud patterns |
 | Split | time-based: train on the first 70% of the period, test on the last 30% |
-| Test PR-AUC | **0.959** (95% CI 0.942–0.972), batch features |
-| Test PR-AUC through the live API path, order alone | **0.837** on 3,000 transactions scored one at a time |
+| Test PR-AUC | **0.964** (95% CI 0.950–0.976), batch features |
+| Test PR-AUC through the live API path, order alone | **0.871** on 3,000 transactions scored one at a time |
 | Test PR-AUC through the merchant service, with history | **0.983** on 1,500 test orders, each scored with only that merchant's earlier orders (0.920 alone on the same orders); `scripts/eval_serving_history.py`, run in CI |
 | Merchant service speed | p50 262 ms, p95 317 ms, 15 orders a second, 4 clients at once against 5,000 earlier orders, one process on a 2-core CI machine; `scripts/load_check.py`, run in CI |
 | Recall if analysts review the top 5% | 0.994 |
@@ -128,22 +128,22 @@ the latency figures depend on the machine.
 
 | Metric (test set: 18,000 transactions, 2.9% fraud) | Value | 95% CI |
 |---|---|---|
-| PR-AUC | **0.959** | 0.942 – 0.972 |
-| ROC-AUC | **0.996** | 0.992 – 0.999 |
-| Recall if the top 1% of scores are reviewed | 0.339 (the most possible is 0.345) | — |
-| Recall if the top 5% are reviewed | 0.994 | — |
-| Review threshold (score ≥ 300): alert rate / precision / recall | 2.7% / 0.956 / 0.881 | — |
-| Block threshold (score ≥ 700): alert rate / precision / recall | 2.5% / 0.982 / 0.837 | — |
-| p95 model latency, one transaction, features precomputed | 61 ms | — |
+| PR-AUC | **0.964** | 0.950 – 0.976 |
+| ROC-AUC | **0.995** | 0.991 – 0.999 |
+| Recall if the top 1% of scores are reviewed | 0.343 (the most possible is 0.345) | — |
+| Recall if the top 5% are reviewed | 0.992 | — |
+| Review threshold (score ≥ 300): alert rate / precision / recall | 2.7% / 0.952 / 0.881 | — |
+| Block threshold (score ≥ 700): alert rate / precision / recall | 2.5% / 0.984 / 0.849 | — |
+| p95 model latency, one transaction, features precomputed | 10 ms | — |
 
 **The live API path.** `/v1/score` receives one transaction and has no history store, so per-user,
 per-device and per-IP aggregates are computed over that single row. Scoring 3,000 test transactions
-(83 frauds) that way, through the same `FraudScorer` the API uses, gives **PR-AUC 0.837**,
-ROC-AUC 0.921 and recall@5% 0.843, with p95 end-to-end latency 145 ms. The gap from the
+(83 frauds) that way, through the same `FraudScorer` the API uses, gives **PR-AUC 0.871**,
+ROC-AUC 0.945 and recall@5% 0.892, with p95 end-to-end latency 19 ms. The gap from the
 batch figures is the cost of serving without a feature store; closing it is the first item below.
 
 **Read honestly.** Fraud is 2.9% of the test set, so reviewing the top 1% of scores can
-catch at most 0.345 of it; 0.339 is close to that ceiling. These numbers describe how well
+catch at most 0.345 of it; 0.343 is close to that ceiling. These numbers describe how well
 the model separates this generator's six patterns from its normal traffic. The generator was
 written by me, so it is easier than real fraud, and the figures say nothing about patterns it does
 not produce.
