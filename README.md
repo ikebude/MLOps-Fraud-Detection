@@ -57,7 +57,7 @@ Designed and built by **Precious Chidiebere Ikebude** ([ikebude](https://github.
 | Split | time-based: train on the first 70% of the period, test on the last 30% |
 | Test PR-AUC | **0.964** (95% CI 0.950–0.976), batch features |
 | Test PR-AUC through the live API path, order alone | **0.871** on 3,000 transactions scored one at a time |
-| Test PR-AUC through the merchant service, with history | **0.983** on 1,500 test orders, each scored with only that merchant's earlier orders (0.920 alone on the same orders); `scripts/eval_serving_history.py`, run in CI |
+| Test PR-AUC through the merchant service, with history | **0.984** on 1,500 test orders, each scored with only that merchant's earlier orders (0.920 alone on the same orders); `scripts/eval_serving_history.py`, run in CI |
 | Merchant service speed | p50 262 ms, p95 317 ms, 15 orders a second, 4 clients at once against 5,000 earlier orders, one process on a 2-core CI machine; `scripts/load_check.py`, run in CI |
 | Recall if analysts review the top 5% | 0.994 |
 | Reproduce | `make demo` (no Docker, no database); CI retrains twice and fails if the numbers differ |
