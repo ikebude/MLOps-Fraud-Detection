@@ -1,6 +1,5 @@
 {
   "numeric": [
-    "age",
     "session_duration",
     "price",
     "discount",
@@ -65,7 +64,6 @@
     "time_since_prev_txn_sec"
   ],
   "categorical": [
-    "gender",
     "account_status",
     "action",
     "device_type",
@@ -76,8 +74,8 @@
     "country",
     "refund_status"
   ],
-  "iso_min": 0.37722934421415577,
-  "iso_max": 0.6813166449237951,
+  "iso_min": 0.37226025503923654,
+  "iso_max": 0.6871574599462892,
   "ensemble_weights": {
     "xgb": 0.7,
     "iso": 0.3

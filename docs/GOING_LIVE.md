@@ -47,23 +47,26 @@ volume.
 | `MONIGUARD_SMTP_*` | Without them, password resets, invitations and review reminders never arrive. |
 | `MONIGUARD_PAYSTACK_SECRET_KEY` | Test key first; live key only after a full test payment. In Paystack's dashboard, set the webhook to `https://<your domain>/v1/billing/paystack/webhook`. |
 | `MONIGUARD_BILLING_ENFORCE` | `1` when you start charging. |
-| `MONIGUARD_PRICE_GROWTH_NGN`, `MONIGUARD_PRICE_SCALE_NGN` | The real monthly prices. |
+| `MONIGUARD_PAYSTACK_WEBHOOK_SECRET` | The webhook signing secret (`whsec_...`) from Paystack's webhook settings. The server then checks the newer `Paystack-Signature` header and refuses calls over five minutes old; the older header still works as a fallback. |
+| `MONIGUARD_PRICE_GROWTH_NGN`, `MONIGUARD_PRICE_SCALE_NGN` | The real monthly prices. A year paid at once costs ten months. |
+| `MONIGUARD_ENV` | `production` hides the developer API pages (`/docs`). |
+| `MONIGUARD_LEGAL_*`, `MONIGUARD_SUPPORT_EMAIL`, `MONIGUARD_DATA_LOCATION` | Fill in the Terms, Privacy and Refunds pages (`/legal/terms` and so on) and `/.well-known/security.txt`. Paystack's go-live review looks for these pages. They say "Draft" until `MONIGUARD_LEGAL_REVIEWED=1`, which you set after a lawyer has read them. The refund window (`MONIGUARD_REFUND_DAYS`, 7 by default) is your decision. |
 
-## 4. Daily jobs
+## 4. Backups, reminders and emails
 
-Add these to the server's crontab (`crontab -e`), with the folder you cloned into:
+The `jobs` container does the regular work by itself, with no crontab:
 
-```
-# 02:15 every night: back up accounts and every business's orders (keeps the newest 14)
-15 2 * * * cd /path/to/MLOps-Fraud-Detection && docker compose -f deploy/docker-compose.yml exec -T app python -m src.saas.backup
-# 08:00 every day: email teams whose orders have waited over an hour for review
-0 8 * * * cd /path/to/MLOps-Fraud-Detection && docker compose -f deploy/docker-compose.yml exec -T app python -m src.saas.reminders
-# every 10 minutes: retry emails that couldn't be sent
-*/10 * * * * cd /path/to/MLOps-Fraud-Detection && docker compose -f deploy/docker-compose.yml exec -T app python -m src.saas.mail send
-```
+- every 5 minutes it sends waiting emails, and reminds owners 7, 3 and 1 days before a paid plan
+  ends (plans are paid ahead and don't renew by themselves), and once when it has stopped;
+- every night at 02:00 Lagos time it backs up accounts and every business's orders, keeps the
+  newest 14, then opens the new archive and checks each database in it is whole;
+- every day at 08:00 it emails teams whose orders have waited over an hour for review.
+
+Check it is running with `docker compose -f deploy/docker-compose.yml logs jobs`.
 
 Copy the newest backup somewhere else as well (another server, or object storage), because a
-backup on the same disk is lost with the disk.
+backup on the same disk is lost with the disk. The archives are in `backups/` in the `app-data`
+volume.
 
 To restore: stop the app, unpack an archive, and copy `control.db` and the `workspaces` folder
 into the `app-data` volume (`/var/lib/moniguard`), then start the app again. Practise this once

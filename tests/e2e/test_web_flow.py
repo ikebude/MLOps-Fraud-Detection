@@ -124,7 +124,7 @@ def test_merchant_flow(server: str) -> None:
         page.get_by_role("link", name="Plan and billing").click()
         page.get_by_role("progressbar", name="Orders scored").wait_for()
         page.get_by_role("link", name="ada@example.com").click()
-        page.get_by_role("heading", name="Your account").wait_for()
+        page.get_by_role("heading", name="Your account", exact=True).wait_for()
 
         page.get_by_role("link", name="Activity").click()
         page.get_by_text("Approved an order").wait_for()

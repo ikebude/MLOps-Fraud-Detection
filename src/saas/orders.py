@@ -10,8 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
+
+from src.saas import ngdata
+
+# Nigeria has one time zone and no daylight saving. A time sent without an offset is taken as
+# Lagos time, because that is what a Nigerian shop's system writes; taking it as UTC put every
+# such order an hour late and shifted the time-of-day signal.
+LAGOS = timezone(timedelta(hours=1))
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -35,7 +43,7 @@ def to_utc_iso(value: str) -> str:
     except ValueError as exc:
         raise ValueError("must be an ISO 8601 date and time, such as 2026-12-21T10:30:00+01:00") from exc
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=LAGOS)
     return parsed.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 
@@ -51,8 +59,10 @@ class Order(BaseModel):
 
     registration_date: Optional[str] = Field(default=None, description="When the customer's account was created")
     account_status: str = "active"
-    age: Optional[int] = Field(default=None, ge=0, le=120)
-    gender: Optional[str] = Field(default=None, max_length=20)
+    # Accepted so older integrations keep working, but never used: an order's risk must not depend
+    # on the customer's age or gender. They are dropped before scoring and storage.
+    age: Optional[int] = Field(default=None, ge=0, le=120, description="Ignored")
+    gender: Optional[str] = Field(default=None, max_length=20, description="Ignored")
     action: str = "purchase"
     device_id: Optional[str] = _TEXT
     device_type: str = "Mobile"
@@ -118,11 +128,41 @@ def keyed_hash(value: Optional[str], key: bytes) -> Optional[str]:
     return hmac.new(key, normalised.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
 
+def phone_key(value: Optional[str]) -> Optional[str]:
+    """One spelling per phone: 0803 123 4567, +2348031234567 and 2348031234567 are the same number."""
+    if value is None or not str(value).strip():
+        return None
+    return ngdata.nigerian_mobile(value) or "".join(ch for ch in str(value) if ch.isdigit() or ch == "+") or str(value)
+
+
+# Words that change between two spellings of the same Nigerian address but carry no place.
+_ADDRESS_FILLER = {
+    "no", "number", "street", "st", "road", "rd", "close", "cl", "avenue", "ave", "crescent", "cres",
+    "lane", "ln", "drive", "dr", "way", "estate", "off", "opposite", "opp", "beside", "behind", "near",
+    "by", "along", "the", "of", "and", "junction", "jn", "bus", "stop", "busstop", "area",
+}
+
+
+def address_key(value: Optional[str]) -> Optional[str]:
+    """A loose spelling of an address: "No 5, Ade Street" and "5 ade st." become the same.
+
+    Addresses here are often landmarks without postcodes, so exact text rarely repeats. Filler
+    words and punctuation go and the rest is sorted, so word order doesn't matter either.
+    """
+    if value is None or not str(value).strip():
+        return None
+    words = [w for w in re.split(r"[^0-9a-z]+", str(value).lower()) if w and w not in _ADDRESS_FILLER]
+    return " ".join(sorted(words)) or str(value).lower()
+
+
 def to_payload(order: Order, hash_key: bytes) -> Dict[str, Any]:
     """The cleaned record that is scored and stored: hashed phone and address, sensible defaults."""
     data = order.model_dump()
-    data["phone_number"] = keyed_hash(data["phone_number"], hash_key)
-    data["delivery_address"] = keyed_hash(data["delivery_address"], hash_key)
+    data["phone_number"] = keyed_hash(phone_key(data["phone_number"]), hash_key)
+    data["delivery_address"] = keyed_hash(address_key(data["delivery_address"]), hash_key)
+    # Never scored or kept (see the Order model). A fixed value keeps older models' inputs steady.
+    data["age"] = 30
+    data["gender"] = "unknown"
     if data["registration_date"] is None:
         # Unknown sign-up date: treat the account as a year old rather than brand new, so a missing
         # field doesn't by itself make an order look risky.
@@ -133,10 +173,8 @@ def to_payload(order: Order, hash_key: bytes) -> Dict[str, Any]:
         data["price"] = round(data["amount"] / max(1, data["quantity"]), 2)
     # Missing identifiers stay empty (they then match no other order); missing categories become
     # "unknown", which the model's encoder treats as an unseen value.
-    for key in ("category", "payment_method", "browser", "location", "gender"):
+    for key in ("category", "payment_method", "browser", "location"):
         if data[key] is None:
             data[key] = "unknown"
-    if data["age"] is None:
-        data["age"] = 30
     data["order_id"] = data["transaction_id"]
     return data

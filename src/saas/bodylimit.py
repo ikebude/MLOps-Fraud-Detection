@@ -26,9 +26,12 @@ class _TooLarge(HTTPException):
 
 
 class BodySizeLimit:
-    def __init__(self, app: Callable[..., Awaitable[None]], max_bytes: int = 1_000_000) -> None:
+    def __init__(self, app: Callable[..., Awaitable[None]], max_bytes: int = 1_000_000,
+                 large_paths: tuple = (), large_max_bytes: int = 10_000_000) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.large_paths = large_paths  # file uploads, such as past orders, get a larger cap
+        self.large_max_bytes = large_max_bytes
 
     def _exempt(self, scope: Scope) -> bool:
         return False
@@ -48,9 +51,10 @@ class BodySizeLimit:
         if scope["type"] != "http" or self._exempt(scope):
             await self.app(scope, receive, send)
             return
+        limit = self.large_max_bytes if scope.get("path") in self.large_paths else self.max_bytes
         for key, value in scope.get("headers", []):
             if key == b"content-length":
-                if not value.isdigit() or int(value) > self.max_bytes:
+                if not value.isdigit() or int(value) > limit:
                     await self._refuse(send)
                     return
         received = 0
@@ -61,7 +65,7 @@ class BodySizeLimit:
             message = await receive()
             if message.get("type") == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     raise _TooLarge()
             return message
 

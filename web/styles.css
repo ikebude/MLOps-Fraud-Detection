@@ -179,3 +179,6 @@ input.days { width: 80px; }
 td select { width: auto; }
 input.check { width: auto; }
 label.inline { margin: 0; font-weight: 500; color: var(--text); }
+a.btn { display: inline-block; text-decoration: none; color: inherit; }
+pre.message { white-space: pre-wrap; font-family: inherit; font-size: 14px; }
+.strong { font-weight: 600; }

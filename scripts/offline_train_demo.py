@@ -164,9 +164,12 @@ def main() -> None:
         "delivery_address", "product_id", "product_name", "vendor_id", "fraud_type",
         "is_fraud", "rating", "currency", "geo_location", "location",
         "vendor_risk_score",  # constant placeholder (see FeatureEngineer), not a model input
+        # Personal characteristics are never model inputs: an order's risk must not depend on who
+        # the customer is, only on what the order and its history look like.
+        "age", "gender",
     ]
     categorical_cols = [
-        "gender", "account_status", "action", "device_type", "browser", "category",
+        "account_status", "action", "device_type", "browser", "category",
         "payment_method", "payment_status", "country", "refund_status",
     ]
 

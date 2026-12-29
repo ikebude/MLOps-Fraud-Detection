@@ -35,7 +35,7 @@ from offline_train_demo import generate_historical_dataset  # noqa: E402
 from src.saas.history import OrderStore  # noqa: E402
 from src.saas.orders import Order, to_payload  # noqa: E402
 
-PASSWORD = "load check passphrase"
+PASSWORD = "speed check passphrase 1"
 ORDER_FIELDS = set(Order.model_fields)
 
 

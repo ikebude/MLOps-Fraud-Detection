@@ -1,8 +1,8 @@
 """How much does memory help the live scoring path?
 
-The README's batch PR-AUC (0.959) computes per-customer, per-device and per-IP features over the
+The README's batch PR-AUC (0.964) computes per-customer, per-device and per-IP features over the
 whole dataset. The old /v1/score saw one order at a time, so those features saw only that order
-(PR-AUC 0.837 on 3,000 test orders). The service in src/saas keeps each merchant's past orders
+(PR-AUC 0.871 on 3,000 test orders). The service in src/saas keeps each merchant's past orders
 and scores a new order together with its earlier related orders.
 
 This script rebuilds the exact dataset behind reports/metrics.json, replays it in time order
