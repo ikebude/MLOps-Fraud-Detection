@@ -69,6 +69,12 @@ def get_store(workspace_id: str) -> OrderStore:
         return _stores[key]
 
 
+def forget_store(workspace_id: str) -> None:
+    """Drop the cached store, before its files are deleted."""
+    with _lock:
+        _stores.pop((str(data_root()), workspace_id), None)
+
+
 def get_scorer():  # -> FraudScorer
     from src.inference.scoring import FraudScorer
 

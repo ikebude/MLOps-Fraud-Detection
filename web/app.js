@@ -2,7 +2,7 @@
 // Every value from the server goes into the page as text (see dom.js), never as HTML.
 
 import { h, clear, toast, notice, fmt, when, logo, ngn, pct } from "./dom.js";
-import { api, session, ApiError } from "./api.js";
+import { api, download, session, ApiError } from "./api.js";
 
 const root = document.getElementById("root");
 const state = { me: null, workspaces: [], openReviews: 0, thresholds: null };
@@ -20,7 +20,7 @@ const DECISIONS = {
 };
 
 function decisionBadge(decision) {
-  const [kind, text] = DECISIONS[decision] || ["", decision || "Not scored"];
+  const [kind, text] = DECISIONS[decision] || ["", decision || "Imported"];
   return h("span", { class: `badge ${kind}` }, text);
 }
 
@@ -100,7 +100,9 @@ function authPage(title, pitch, form, footer) {
         h("h1", {}, title),
         h("p", { class: "pitch" }, pitch),
         h("div", { class: "card" }, form),
-        h("p", { class: "small muted mt-12" }, footer))));
+        h("p", { class: "small muted mt-12" }, footer),
+        h("p", { class: "small muted" }, h("a", { href: "/legal/terms" }, "Terms"), " · ",
+          h("a", { href: "/legal/privacy" }, "Privacy"), " · ", h("a", { href: "/legal/refunds" }, "Refunds")))));
 }
 
 function signinPage() {
@@ -307,7 +309,9 @@ function shell(active, content) {
   clear(root).appendChild(
     h("div", { class: "layout" },
       h("aside", { class: "sidebar" }, logo(), picker, h("nav", { "aria-label": "Main" }, navItems),
-        h("div", { class: "foot" }, h("div", {}, h("a", { href: "#/account" }, state.me ? state.me.email : "")), signOut)),
+        h("div", { class: "foot" }, h("div", {}, h("a", { href: "#/account" }, state.me ? state.me.email : "")), signOut,
+          h("div", { class: "small muted mt-12" }, h("a", { href: "/legal/terms" }, "Terms"), " · ",
+            h("a", { href: "/legal/privacy" }, "Privacy"), " · ", h("a", { href: "/legal/refunds" }, "Refunds")))),
       h("main", { class: "main", id: "main" }, content)));
 }
 
@@ -334,10 +338,20 @@ async function overviewPage() {
   const kpi = (k, v, sub) => h("div", { class: "kpi" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v), sub ? h("div", { class: "s" }, sub) : null);
 
   const parts = [pageHead("Overview", "The last 30 days."), suspendedNotice()];
+  // Things that need someone today, before the numbers.
+  if (s.flagged_spike) {
+    parts.push(notice("warn", `Today ${pct(s.flagged_share_last_day)} of orders were sent to review or blocked, against ${pct(s.flagged_share_usual)} on a usual day. Check for a fraud wave, or a busy season pushing bigger baskets over your lines, before you change anything.`));
+  }
+  if (s.oldest_review_waiting_seconds && s.oldest_review_waiting_seconds > 4 * 3600) {
+    parts.push(notice("warn", `The oldest order in the review queue has waited ${Math.round(s.oldest_review_waiting_seconds / 3600)} hours.`));
+  }
+  if (s.awaiting_money_check) {
+    parts.push(h("p", {}, h("a", { href: "#/orders?awaiting_money=true" }, `${s.awaiting_money_check} bank-transfer order${s.awaiting_money_check === 1 ? "" : "s"} waiting for someone to check the money arrived`)));
+  }
   if (total === 0) {
     parts.push(h("div", { class: "card" },
       h("h2", {}, "Get started"),
-      h("p", { class: "muted" }, "Moniguard scores each order from 0 to 1000 before you ship it. It learns from your own orders: the more you send, the more it knows about repeat customers, shared phones and shared addresses."),
+      h("p", { class: "muted" }, "Moniguard scores each order from 0 to 1000 before you ship it. It remembers your own orders: the more you send (or import from Settings), the more it knows about repeat customers, shared phones, shared addresses and failed deliveries."),
       h("ol", {},
         h("li", {}, isOwner() ? h("a", { href: "#/keys" }, "Create an API key") : "Ask the owner for an API key", " and send orders from your store or app."),
         h("li", {}, "Or ", h("a", { href: "#/check" }, "check an order by hand"), " if you take orders on WhatsApp or Instagram."),
@@ -348,6 +362,13 @@ async function overviewPage() {
     kpi("Ship it", fmt(count("approve")), ngn(amount("approve"))),
     kpi("Check first", fmt(count("review")), `${fmt(s.open_reviews)} still waiting`),
     kpi("Don't ship", fmt(count("block")), ngn(amount("block")))));
+  const steps = s.by_next_step || {};
+  const stepTotal = Object.values(steps).reduce((a, b) => a + b, 0);
+  if (stepTotal) {
+    parts.push(h("div", { class: "card" }, h("h2", {}, "Next steps given"),
+      h("dl", { class: "facts mt-12" }, Object.entries(STEP_LABELS).filter(([k]) => steps[k])
+        .map(([k, text]) => [h("dt", {}, text), h("dd", {}, fmt(steps[k]))]))));
+  }
   const labelled = (lab.flagged_and_fraud || 0) + (lab.flagged_but_legit || 0) + (lab.passed_but_fraud || 0) + (lab.passed_and_legit || 0);
   parts.push(h("div", { class: "grid-2" },
     h("div", { class: "card" },
@@ -370,7 +391,7 @@ function orderTable(orders, emptyText) {
   return h("div", { class: "table-wrap" }, h("table", {},
     h("thead", {}, h("tr", {},
       h("th", {}, "Order"), h("th", {}, "Customer"), h("th", { class: "num" }, "Amount"),
-      h("th", { class: "num" }, "Score"), h("th", {}, "Decision"), h("th", {}, "Outcome"), h("th", {}, "Received"))),
+      h("th", { class: "num" }, "Score"), h("th", {}, "Decision"), h("th", {}, "Next step"), h("th", {}, "Outcome"), h("th", {}, "Received"))),
     h("tbody", {}, orders.map((o) => {
       const go = () => { location.hash = `#/orders/${encodeURIComponent(o.transaction_id)}`; };
       return h("tr", { class: "clickable", tabindex: 0, onclick: go, onkeydown: (e) => { if (e.key === "Enter") go(); } },
@@ -379,6 +400,8 @@ function orderTable(orders, emptyText) {
         h("td", { class: "num" }, ngn(o.amount)),
         h("td", { class: "num" }, fmt(o.score)),
         h("td", {}, decisionBadge(o.decision), " ", reviewBadge(o.review_status)),
+        h("td", { class: "small" }, o.next_step ? STEP_LABELS[o.next_step] : "",
+          o.money_check && !o.payment_confirmed_at && o.decision !== "block" ? h("span", { class: "badge warn" }, "Check money") : null),
         h("td", {}, outcomeBadge(o.outcome)),
         h("td", { class: "small muted" }, when(o.received_at)));
     }))));
@@ -434,6 +457,22 @@ async function ordersPage(query) {
   ];
 }
 
+const STEP_LABELS = {
+  approve: "Approve and ship",
+  confirm: "Confirm on WhatsApp before dispatch",
+  delivery_fee: "Ask for the delivery fee first",
+  deposit: "Ask for a deposit first",
+  prepay: "Payment before dispatch",
+  block: "Don't ship",
+};
+const DELIVERY_LABELS = {
+  delivered: "Delivered and paid",
+  refused: "Refused at the door",
+  no_answer: "No answer",
+  rescheduled: "Rescheduled",
+  returned: "Returned",
+};
+
 const FACT_LABELS = [
   ["user_id", "Customer"],
   ["phone_number", "Phone"],
@@ -481,7 +520,7 @@ async function orderPage(id) {
   }
 
   const outcomeBox = h("div", { class: "card" }, h("h2", {}, "How did it end?"),
-    h("p", { class: "muted mt-8" }, "Tell Moniguard once you know. It's how your results are measured and how the model gets better."));
+    h("p", { class: "muted mt-8" }, "Tell Moniguard once you know. Outcomes show how well your lines are set on the Overview and in the what-if check on Settings. They are kept for a future retrained model; nothing retrains by itself yet."));
   const paid = h("button", {}, "Customer paid");
   const fraud = h("button", { class: "danger" }, "It was fraud");
   const mark = (outcome, btn) => busy(btn, async () => {
@@ -497,9 +536,53 @@ async function orderPage(id) {
   fraud.addEventListener("click", mark("fraud", fraud));
   outcomeBox.append(h("div", { class: "row" }, outcomeBadge(o.outcome), paid, fraud));
 
+  // The next step, in plain words, with the message ready to send from the shop's own WhatsApp.
+  const stepBox = h("div", { class: "card" }, h("h2", {}, "Next step"));
+  if (o.next_step) {
+    stepBox.append(h("p", { class: "strong mt-8" }, STEP_LABELS[o.next_step] || o.next_step));
+    if (o.next_step_why) stepBox.append(h("p", { class: "small muted" }, o.next_step_why));
+    if (o.confirm_message) {
+      stepBox.append(h("pre", { class: "message mt-8" }, o.confirm_message),
+        h("div", { class: "row mt-8" },
+          h("a", { class: "btn", href: `https://wa.me/?text=${encodeURIComponent(o.confirm_message)}`, target: "_blank", rel: "noopener noreferrer" }, "Open in WhatsApp"),
+          h("button", { onclick: async () => { await navigator.clipboard.writeText(o.confirm_message); toast("Copied"); } }, "Copy message")));
+    }
+  } else {
+    stepBox.append(h("p", { class: "small muted mt-8" }, o.imported ? "Imported from your past orders, not scored." : "Scored before next steps were added."));
+  }
+  if (o.money_check) {
+    if (o.payment_confirmed_at) {
+      stepBox.append(h("p", { class: "mt-12" }, h("span", { class: "badge ok" }, "Money checked"), " ", when(o.payment_confirmed_at)));
+    } else {
+      const btn = h("button", { class: "good" }, "The money is in our account");
+      btn.addEventListener("click", busy(btn, async () => {
+        try { await api("POST", `/v1/orders/${encodeURIComponent(id)}/money-arrived`, { workspace: ws() }); toast("Saved"); render(); }
+        catch (err) { stepBox.appendChild(notice("bad", errorText(err))); }
+      }));
+      stepBox.append(h("div", { class: "mt-12" },
+        notice("warn", "Bank transfer: check your bank app or statement before you ship. A screenshot, receipt or SMS alert is not proof; fake ones are common."),
+        h("div", { class: "row mt-8" }, btn)));
+    }
+  }
+
+  const deliveryBox = h("div", { class: "card" }, h("h2", {}, "Delivery"),
+    h("p", { class: "muted mt-8" }, "Two delivered orders make a known good customer; three failed ones on a phone mean payment before dispatch next time."));
+  const deliveryRow = h("div", { class: "row" },
+    o.delivery_status ? h("span", { class: `badge ${o.delivery_status === "delivered" ? "ok" : "warn"}` }, DELIVERY_LABELS[o.delivery_status] || o.delivery_status) : null);
+  for (const [status, text] of Object.entries(DELIVERY_LABELS)) {
+    const b = h("button", {}, text);
+    b.addEventListener("click", busy(b, async () => {
+      try { await api("POST", `/v1/orders/${encodeURIComponent(id)}/delivery`, { workspace: ws(), json: { status } }); toast("Saved"); render(); }
+      catch (err) { deliveryBox.appendChild(notice("bad", errorText(err))); }
+    }));
+    deliveryRow.append(b);
+  }
+  deliveryBox.append(deliveryRow);
+
   return [
     h("p", { class: "small" }, h("a", { href: "#/orders" }, "All orders")),
     pageHead(`Order ${o.transaction_id}`, `Scored ${when(o.received_at)}`, decisionBadge(o.decision)),
+    h("div", { class: "mt-16" }, stepBox),
     h("div", { class: "grid-2" },
       h("div", { class: "card" },
         h("div", { class: "score" }, h("span", { class: "n" }, fmt(o.score)), h("span", { class: "muted" }, "out of 1000")),
@@ -507,6 +590,7 @@ async function orderPage(id) {
         h("h3", {}, "Why"), reasonList(o.reasons)),
       h("div", { class: "card" }, h("h2", { class: "mb-12" }, "Order"), facts)),
     h("div", { class: "mt-16" }, reviewBox),
+    h("div", { class: "mt-16" }, deliveryBox),
     h("div", { class: "mt-16" }, outcomeBox),
   ];
 }
@@ -671,7 +755,31 @@ async function settingsPage() {
   const t = out.thresholds;
   const review = h("input", { type: "number", min: 0, max: 1000, value: t.review, required: true });
   const block = h("input", { type: "number", min: 1, max: 1001, value: t.block, required: true });
+  const steps = out.steps || { delivery_fee: 450, deposit: 580 };
+  const fee = h("input", { type: "number", min: 0, max: 1001, value: steps.delivery_fee, required: true });
+  const deposit = h("input", { type: "number", min: 0, max: 1001, value: steps.deposit, required: true });
   const msg = h("div");
+  // Before saving: how the last 30 days would have looked with these lines.
+  const whatIf = h("div", { class: "mt-12" });
+  const tryIt = h("button", { type: "button" }, "Check against the last 30 days");
+  tryIt.addEventListener("click", busy(tryIt, async () => {
+    clear(whatIf);
+    try {
+      const w = await api("GET", `/v1/workspaces/${ws()}/what-if?review=${Number(review.value)}&block=${Number(block.value)}&days=30`);
+      if (!w.orders) { whatIf.append(notice("warn", w.note)); return; }
+      const row = (label, a, b) => h("tr", {}, h("td", {}, label), h("td", { class: "num" }, fmt(a)), h("td", { class: "num" }, fmt(b)));
+      whatIf.append(h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, `${fmt(w.orders)} orders`), h("th", { class: "num" }, "Now"), h("th", { class: "num" }, "With these lines"))),
+        h("tbody", {},
+          row("Ship it", w.current.approve, w.proposed.approve),
+          row("To review (your team's work)", w.current.review, w.proposed.review),
+          row("Don't ship", w.current.block, w.proposed.block),
+          row("Known frauds caught", w.current.fraud_flagged, w.proposed.fraud_flagged),
+          row("Known frauds let through", w.current.fraud_passed, w.proposed.fraud_passed),
+          row("Good customers stopped or checked", w.current.legit_flagged, w.proposed.legit_flagged)))),
+        h("p", { class: "small muted" }, `${fmt(w.orders_with_outcome)} of these orders have an outcome. ${w.note}`));
+    } catch (err) { whatIf.append(notice("bad", errorText(err))); }
+  }));
   const save = h("button", { class: "primary mt-16", type: "submit", disabled: !isOwner() }, "Save lines");
   const form = h("form", { class: "card" },
     h("h2", {}, "Decision lines"),
@@ -679,12 +787,19 @@ async function settingsPage() {
     h("div", { class: "form-grid" },
       field("Review from", review, "Orders at or above this wait for a person."),
       field("Don't ship from", block, "Orders at or above this are marked don't ship. 1001 turns blocking off.")),
+    h("h3", { class: "mt-16" }, "Pay-on-delivery steps"),
+    h("p", { class: "muted mt-8" }, "Between the two lines, a pay-on-delivery order is first confirmed on WhatsApp, then asked for the delivery fee, then a deposit. A known good customer (two delivered orders, none failed) is shipped; a phone with three failed deliveries pays before dispatch. Bank transfers always wait for someone to check the money arrived."),
+    h("div", { class: "form-grid" },
+      field("Delivery fee first from", fee, "Must be between the two lines."),
+      field("Deposit first from", deposit, "Must be between the delivery fee step and the don't ship line.")),
+    whatIf, h("div", { class: "row" }, tryIt),
     isOwner() ? null : h("p", { class: "hint" }, "Only an owner can change these."),
     msg, save);
   form.addEventListener("submit", busy(save, async () => {
     clear(msg);
     try {
-      await api("PUT", `/v1/workspaces/${ws()}/settings`, { json: { review: Number(review.value), block: Number(block.value) } });
+      await api("PUT", `/v1/workspaces/${ws()}/settings`, { json: { review: Number(review.value), block: Number(block.value),
+        steps: { delivery_fee: Number(fee.value), deposit: Number(deposit.value) } } });
       msg.append(notice("ok", "Saved. New orders use these lines."));
       await refreshCounts();
     } catch (err) { msg.append(notice("bad", errorText(err))); }
@@ -704,7 +819,44 @@ async function settingsPage() {
       render();
     } catch (err) { toast(errorText(err)); }
   }));
-  return [pageHead("Settings"), form, newWs];
+  const extra = [];
+  if (isOwner()) {
+    // Past orders, so known good customers and failed deliveries count from the first day.
+    const file = h("input", { type: "file", accept: ".csv,text/csv" });
+    const upload = h("button", { type: "button" }, "Import past orders");
+    const upMsg = h("div");
+    upload.addEventListener("click", busy(upload, async () => {
+      clear(upMsg);
+      if (!file.files.length) { upMsg.append(notice("warn", "Choose a CSV file first.")); return; }
+      try {
+        const res = await api("POST", "/v1/orders/import", { workspace: ws(), body: file.files[0], headers: { "Content-Type": "text/csv" } });
+        upMsg.append(notice(res.problems.length ? "warn" : "ok",
+          `${fmt(res.added)} orders added, ${fmt(res.skipped_existing)} already here${res.rows_with_problems ? `, ${fmt(res.rows_with_problems)} not read` : ""}.`));
+        for (const p of res.problems) upMsg.append(h("p", { class: "small muted" }, p));
+      } catch (err) { upMsg.append(notice("bad", errorText(err))); }
+    }));
+    extra.push(h("div", { class: "card" }, h("h2", {}, "Bring your past orders"),
+      h("p", { class: "muted mt-8" }, "A CSV with order id, date, customer and amount, and if you have them phone, address, payment method, outcome (fraud or legit) and delivery status (delivered, refused, no answer, rescheduled, returned). Past orders are not scored and don't count towards your plan; they let Moniguard know your good customers and failed deliveries from the first day."),
+      h("div", { class: "row mt-8" }, file, upload), upMsg));
+
+    const nameIn = h("input", { type: "text", autocomplete: "off", placeholder: currentWorkspace().name });
+    const close = h("button", { class: "danger" }, "Close this business");
+    const closeMsg = h("div");
+    close.addEventListener("click", busy(close, async () => {
+      clear(closeMsg);
+      try {
+        await api("POST", `/v1/workspaces/${ws()}/close`, { json: { confirm_name: nameIn.value } });
+        toast("Closed"); session.workspace = null; state.me = null; location.hash = "#/overview"; render();
+      } catch (err) { closeMsg.append(notice("bad", errorText(err))); }
+    }));
+    extra.push(h("div", { class: "card" }, h("h2", {}, "This business's data"),
+      h("p", { class: "muted mt-8" }, "Download everything: every order with its score, decision, next step, review, delivery and outcome, plus your settings, team and activity log."),
+      h("button", { onclick: () => download(`/v1/workspaces/${ws()}/export`, `moniguard-${ws()}.zip`).catch((err) => toast(errorText(err))) }, "Download everything"),
+      h("h3", { class: "mt-16" }, "Close this business"),
+      h("p", { class: "muted mt-8" }, "Closing deletes the business, its orders, its keys and its team's access. It can't be undone."),
+      field(`Type ${currentWorkspace().name} to confirm`, nameIn), closeMsg, h("div", { class: "row mt-12" }, close)));
+  }
+  return [pageHead("Settings"), form, ...extra, newWs];
 }
 
 const ACTIONS = {
@@ -737,12 +889,14 @@ async function activityPage() {
   const who = Object.fromEntries(members.members.map((m) => [m.id, m.email]));
   const rows = audit.entries;
   return [
-    pageHead("Activity", "Who did what in this business."),
+    pageHead("Activity", "Who did what in this business, and from where.",
+      h("button", { onclick: () => download(`/v1/workspaces/${ws()}/audit.csv`, `activity-${ws()}.csv`).catch((err) => toast(errorText(err))) }, "Download as CSV")),
     rows.length ? h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Who"), h("th", {}, "What"), h("th", {}, "Detail"))),
+      h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Who"), h("th", {}, "What"), h("th", {}, "Detail"), h("th", {}, "From"))),
       h("tbody", {}, rows.map((r) => h("tr", {},
         h("td", { class: "small muted" }, when(r.at)), h("td", {}, who[r.actor_user_id] || "Former member"),
-        h("td", {}, ACTIONS[r.action] || r.action), h("td", { class: "small" }, r.detail || "")))))) : h("div", { class: "empty" }, "Nothing yet."),
+        h("td", {}, ACTIONS[r.action] || r.action), h("td", { class: "small" }, r.detail || ""),
+        h("td", { class: "small muted", title: r.user_agent || "" }, r.ip || "")))))) : h("div", { class: "empty" }, "Nothing yet."),
   ];
 }
 
@@ -807,6 +961,42 @@ async function accountPage() {
   resend.addEventListener("click", busy(resend, async () => {
     try { toast((await api("POST", "/v1/auth/verify-email")).detail); } catch (err) { toast(errorText(err)); }
   }));
+  // Where you're signed in, so a lost phone or a shared computer can be signed out from here.
+  const { sessions } = await api("GET", "/v1/me/sessions");
+  const endOne = (s) => {
+    const b = h("button", { class: "link" }, "Sign out");
+    b.addEventListener("click", busy(b, async () => { await api("DELETE", `/v1/me/sessions/${s.id}`); render(); }));
+    return b;
+  };
+  const others = h("button", {}, "Sign out everywhere else");
+  others.addEventListener("click", busy(others, async () => {
+    const res = await api("POST", "/v1/me/sessions/end-others"); toast(`Signed out of ${res.ended} other place${res.ended === 1 ? "" : "s"}`); render();
+  }));
+  const signins = h("div", { class: "card" }, h("h2", {}, "Where you're signed in"),
+    h("p", { class: "small muted" }, "A sign-in ends after 30 minutes without use, or 7 days at most."),
+    h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Browser"), h("th", {}, "Address"), h("th", {}, "Last used"), h("th", {}, ""))),
+      h("tbody", {}, sessions.map((s) => h("tr", {},
+        h("td", { class: "small" }, s.user_agent || "Unknown"), h("td", { class: "mono small" }, s.ip || ""),
+        h("td", { class: "small muted" }, when(s.last_seen_at || s.created_at)),
+        h("td", {}, s.current ? h("span", { class: "badge ok" }, "This one") : endOne(s))))))),
+    sessions.length > 1 ? h("div", { class: "row mt-12" }, others) : null);
+
+  const pw = h("input", { type: "password", autocomplete: "current-password" });
+  const confirmIn = h("input", { type: "text", autocomplete: "off", placeholder: "DELETE" });
+  const del = h("button", { class: "danger" }, "Delete my account");
+  const delMsg = h("div");
+  del.addEventListener("click", busy(del, async () => {
+    clear(delMsg);
+    try {
+      await api("POST", "/v1/me/delete", { json: { password: pw.value, confirm: confirmIn.value } });
+      session.clear(); state.me = null; location.hash = "#/signin"; toast("Your account is deleted."); render();
+    } catch (err) { delMsg.append(notice("bad", errorText(err))); }
+  }));
+  const deleteCard = h("div", { class: "card" }, h("h2", {}, "Delete your account"),
+    h("p", { class: "small muted" }, "This deletes your account and every business where you are the only person, with its orders. Businesses you share stay with the others; if you are their only owner, make someone else an owner first. It can't be undone, so download anything you want to keep first."),
+    field("Your password", pw), field("Type DELETE to confirm", confirmIn), delMsg, h("div", { class: "row mt-12" }, del));
+
   return [
     pageHead("Your account"),
     h("div", { class: "card" }, h("h2", {}, "Email"), h("p", {}, state.me.email),
@@ -814,6 +1004,8 @@ async function accountPage() {
         : h("div", {}, h("p", { class: "muted small" }, "Not confirmed yet. You need a confirmed email to pay for a plan, and to trust password reset links."), resend)),
     reminderCard(),
     h("div", { class: "card" }, h("h2", {}, "Password"), pwForm),
+    signins,
+    deleteCard,
   ];
 }
 
@@ -840,8 +1032,8 @@ function meter(label, used, limit) {
       h("div", { class: `meter-fill w-${step5(share)}${share >= 100 ? " full" : ""}` })));
 }
 
-async function checkout(plan) {
-  const res = await api("POST", `/v1/workspaces/${ws()}/billing/checkout`, { json: { plan } });
+async function checkout(plan, months = 1) {
+  const res = await api("POST", `/v1/workspaces/${ws()}/billing/checkout`, { json: { plan, months } });
   const url = new URL(res.authorization_url);
   // The server only returns Paystack addresses; check again before leaving the app.
   if (url.protocol !== "https:" || !url.hostname.endsWith(".paystack.com")) throw new ApiError(502, "Unexpected payment page.");
@@ -873,16 +1065,26 @@ async function billingPage(query) {
     meter("Orders scored", b.usage.orders, plan.orders_per_month),
     meter("People, invitations included", b.usage.members, plan.members),
     h("p", { class: "small muted mt-12" }, ends, b.enforced ? "" : " Limits are shown but not enforced on this server.")));
+  // How long to pay for: 1, 3 or 12 months (a year costs ten).
+  let months = 1;
+  const terms = b.terms || [];
+  if (owner && b.payments_enabled && terms.length > 1) {
+    parts.push(h("div", { class: "row mt-16" }, h("label", { for: "term" }, "Pay for"),
+      h("select", { id: "term", onchange: (e) => { months = Number(e.target.value); } },
+        terms.map((t) => h("option", { value: String(t.months) },
+          t.months === 1 ? "1 month" : t.pay_for_months < t.months ? `${t.months} months (${t.months - t.pay_for_months} free)` : `${t.months} months`))),
+      h("span", { class: "small muted" }, "Plans don't renew by themselves. Owners get an email 7, 3 and 1 days before the end.")));
+  }
   const pay = (code, text, cls) => {
     const btn = h("button", { class: cls }, text);
-    btn.addEventListener("click", busy(btn, async () => { try { await checkout(code); } catch (err) { toast(errorText(err)); } }));
+    btn.addEventListener("click", busy(btn, async () => { try { await checkout(code, months); } catch (err) { toast(errorText(err)); } }));
     return btn;
   };
   parts.push(h("div", { class: "grid-3 mt-16" }, b.plans.map((p) => h("div", { class: `card plan${p.code === plan.code ? " current" : ""}` },
     h("h2", {}, p.name),
     h("div", { class: "price" }, naira(p.price_ngn), p.price_ngn ? h("span", { class: "small muted" }, " a month") : null),
     h("ul", {}, h("li", {}, `${fmt(p.orders_per_month)} orders a month`), h("li", {}, `${p.members} people`)),
-    p.code === plan.code && p.code !== "free" && owner && b.payments_enabled ? pay(p.code, "Pay for 30 more days", "")
+    p.code === plan.code && p.code !== "free" && owner && b.payments_enabled ? pay(p.code, "Pay to extend", "")
       : p.code === plan.code ? h("span", { class: "badge" }, "Current plan")
       : p.price_ngn && owner && b.payments_enabled ? pay(p.code, `Choose ${p.name}`, "primary")
       : null))));

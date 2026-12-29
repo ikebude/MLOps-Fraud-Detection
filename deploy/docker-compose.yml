@@ -19,6 +19,24 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
+  # Emails, renewal and review reminders, and the nightly backup (checked after it is made).
+  jobs:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    command: ["python", "-m", "src.saas.jobs"]
+    depends_on: [app]
+    volumes:
+      - app-data:/var/lib/moniguard
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      disable: true
+
   caddy:
     image: caddy:2
     restart: unless-stopped
